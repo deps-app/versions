@@ -132,7 +132,8 @@ test("downloads use both Clojars names, format counts and cache missing artifact
   for (const [count, output] of [
     [0, "0"], [9_999, "9999"], [10_000, "10K"], [10_999, "10K"], [100_999, "100K"],
     [999_999, "999K"], [1_000_000, "1M"], [1_999_999, "1M"], [8_012_345, "8M"],
-    [999_999_999, "999M"], [1_000_000_000, "1B"], [1_999_999_999, "1B"], [null, "no"],
+    [999_999_999, "999M"], [1_000_000_000, "1B"], [1_999_999_999, "1B"],
+    [999_999_999_999, "999B"], [1_000_000_000_000, "1T"], [1_000_000_000_001, "1T"], [null, "no"],
   ]) {
     const { get, requests } = worker(url =>
       url.endsWith("/artifacts/pkg") && count !== null ? Response.json({ downloads: count }) : missing());

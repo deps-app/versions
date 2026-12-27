@@ -133,6 +133,7 @@ export async function downloads(fetcher: Fetch, owner: string, repo: string) {
     if (body === null) continue;
     const count = JSON.parse(body).downloads;
     if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid download count");
+    if (count >= 1_000_000_000_000) return Math.floor(count / 1_000_000_000_000) + "T";
     if (count >= 1_000_000_000) return Math.floor(count / 1_000_000_000) + "B";
     if (count >= 1_000_000) return Math.floor(count / 1_000_000) + "M";
     return count < 10_000 ? String(count) : Math.floor(count / 1_000) + "K";

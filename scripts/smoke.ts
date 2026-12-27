@@ -81,7 +81,7 @@ for (let attempt = 0; attempt < 4; attempt++) {
 }
 
 const downloads = await (await request("/reagent-project/reagent/downloads.svg")).text();
-assert.match(downloads, />\d+[KMB]?<\/text>/);
+assert.match(downloads, />\d+[KMBT]?<\/text>/);
 assert(!downloads.includes("PLACEHOLDER"));
 const boot = await (await request("/adzerk-oss/boot-reload/status.json")).json<Report>();
 assert(boot.dependencies.stats.total > 0);
