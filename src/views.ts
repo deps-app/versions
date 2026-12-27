@@ -86,7 +86,8 @@ export function projectPage(project: Report) {
 <article class="project-content"><header class="row"><div class="header-line">
 <h1><a href="${escape(github.url)}">${escape(project.name)}</a><span class="version">${escape(project.version)}</span></h1>
 <div class="badges"><img src="/${escape(slug)}/downloads.svg" alt="Downloads">
-<img src="/images/${old ? "out-of-date" : "up-to-date"}.svg" alt="${old ? "Outdated" : "Up to date"} dependencies"></div>
+<img src="/images/${old ? "out-of-date" : "up-to-date"}.svg" alt="${old ? "Outdated" : "Up to date"} dependencies">
+<a href="${escape(github.url)}">View on GitHub</a></div>
 </div><h2>${escape(project.description)}</h2></header>
 <section class="dependencies row">
 ${table("Dependency", dependencies.dependencies, dependencies.stats)}

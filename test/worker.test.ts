@@ -83,6 +83,7 @@ test("HTML, JSON, PNG and SVG reuse the same report and cache GETs independently
   assert.equal(requests.length, 3);
   const html = await (await get("/Org/pkg")).text();
   assert.match(html, /&lt;script&gt;bad/);
+  assert.ok(html.includes('<a href="https://github.com/Org/pkg">View on GitHub</a>'));
   assert.ok(html.includes("[![Dependencies Status](https://versions.deps.co/Org/pkg/status.svg)](https://versions.deps.co/Org/pkg)"));
   const head = await get("/org/PKG/status.svg", { method: "HEAD" });
   assert.equal(await head.text(), "");
