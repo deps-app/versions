@@ -14,7 +14,7 @@ npm run dev
 
 The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central.
 
-Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `resources/public` as assets. The existing stylesheet is checked in. To change it, edit `frontend/styl` and run `npm ci && npx grunt build` in `frontend`.
+Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`.
 
 ## What gets checked
 
@@ -58,6 +58,6 @@ The checks make live requests and assume a stable Cloudflare data center for the
 
 ## Infrastructure
 
-The production route is `versions.deps.co/*` on the proxied `versions.deps.co` CNAME. The zone’s **Deps Versions HTTPS** rule redirects HTTP to HTTPS for this hostname only. If changing triggers, review `wrangler.jsonc` and use `npx wrangler triggers deploy --env production` with a route-authorized login. For initial provisioning only, `npm run deploy:production` publishes immediately and configures triggers.
+The Worker handles every request to `versions.deps.co/*`. Cloudflare proxies an [originless AAAA record](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) pointing to `100::`. Keep the proxy enabled and the Worker route in place during rollbacks. The zone’s **Deps Versions HTTPS** rule redirects HTTP to HTTPS for this hostname only.
 
-The Heroku origin remains available during the transition. Its GitHub deployment webhook is disabled. To return to that origin in an emergency, first check its health and certificate, remove the Worker route and return the CNAME for `versions.deps.co.herokudns.com` to DNS-only mode. Pause automatic deployments during recovery.
+If changing triggers, review `wrangler.jsonc` and use `npx wrangler triggers deploy --env production` with a route-authorized login. For initial provisioning only, `npm run deploy:production` publishes immediately and configures triggers.

@@ -1,9 +1,10 @@
 # Deps Versions
 
-[![Dependencies Status](https://versions.deps.co/deps-app/versions/status.svg)](https://versions.deps.co/deps-app/versions)
 [![CI](https://github.com/deps-app/versions/actions/workflows/test.yml/badge.svg)](https://github.com/deps-app/versions/actions/workflows/test.yml)
 
-Versions is a tool for tracking your Clojure project's dependencies. You can add a badge to your GitHub README to show whether your dependencies are current or out of date. It supports Leiningen and Boot.
+Versions is a tool for tracking your Clojure project's dependencies. You can add a badge to your GitHub README to show whether your dependencies are current or out of date. It supports Leiningen, Boot, and deps.edn.
+
+Visit [Deps Versions](https://versions.deps.co/) and enter the GitHub owner and repository name to get a report and badge snippets. See [Elastisch](https://versions.deps.co/clojurewerkz/elastisch) for an example.
 
 The TypeScript service runs on Cloudflare Workers. It serves the homepage and static files through Workers Static Assets and caches dependency reports, badges, and upstream metadata. See [DEVELOPERS.md](DEVELOPERS.md) for local setup, caching, deployment, and rollback.
 

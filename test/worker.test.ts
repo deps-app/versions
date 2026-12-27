@@ -29,7 +29,7 @@ function worker(upstream: (url: string) => Response) {
   }, { waitUntil(promise) { writes.push(promise); } });
   const env = { VERSION: { id: "test" }, ASSETS: { async fetch(input: RequestInfo | URL) {
     const url = new URL(String(input));
-    return new Response(readFileSync("resources/public" + url.pathname));
+    return new Response(readFileSync("public" + url.pathname));
   } } };
   async function get(path: string, init?: RequestInit) {
     const request = new Request(origin + path, init);
@@ -93,7 +93,7 @@ test("HTML, JSON, PNG and SVG reuse the same report and cache GETs independently
   assert.match(await svg.text(), /out of date/);
   const png = await get("/Org/pkg/status.png");
   assert.equal(png.headers.get("Content-Type"), "image/png");
-  assert.deepEqual(Buffer.from(await png.arrayBuffer()), readFileSync("resources/public/images/out-of-date.png"));
+  assert.deepEqual(Buffer.from(await png.arrayBuffer()), readFileSync("public/images/out-of-date.png"));
   assert.equal(requests.length, 3);
 });
 

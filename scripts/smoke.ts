@@ -6,7 +6,7 @@ import type { Report } from "../src/report.ts";
 
 const base = process.argv[2];
 assert(base, "Usage: node scripts/smoke.ts <preview URL>");
-const repo = "/deps-app/versions";
+const repo = "/clojurewerkz/elastisch";
 
 async function request(path: string, status = 200, init?: RequestInit) {
   const response = await fetch(new URL(path, base), {
@@ -40,20 +40,20 @@ const form = await request("/find", 302, {
 assert.equal(form.headers.get("location"), repo);
 
 const json = await (await request(repo + "/status.json")).json<Report>();
-assert.equal(json.name, "co.deps/versions");
+assert.equal(json.name, repo.slice(1));
 assert.equal(json.stats.total, json.stats["out-of-date"] + json.stats["up-to-date"]);
-for (const name of ["compojure", "org.clojure/tools.logging"]) {
+for (const name of ["cheshire", "org.elasticsearch/elasticsearch"]) {
   const dep = json.dependencies.dependencies.find(d => d.name === name);
   assert(dep?.["latest-version"], name);
 }
 const html = await (await request(repo)).text();
-assert(html.includes(json.name) && html.includes("org.clojure/tools.logging"));
+assert(html.includes(json.name) && html.includes("org.elasticsearch/elasticsearch"));
 const status = json.dependencies.stats["is-out-of-date"] ? "out-of-date" : "up-to-date";
 for (const ext of ["svg", "png"]) {
   const path = repo + "/status." + ext;
   const image = await request(path);
   assert.match(image.headers.get("content-type") ?? "", /^image\//);
-  assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync("resources/public/images/" + status + "." + ext));
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync("public/images/" + status + "." + ext));
   const head = await request(path, 200, { method: "HEAD" });
   assert.equal(head.body, null);
 }
@@ -76,5 +76,5 @@ assert(examples.length > 0);
 for (const [, path] of examples) {
   assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
-await request("/deps-app/versions/not-a-route", 404);
+await request(repo + "/not-a-route", 404);
 console.log("Smoke tests passed");

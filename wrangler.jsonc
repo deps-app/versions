@@ -8,7 +8,7 @@
   "compatibility_date": "2026-06-01",
   "build": { "command": "node scripts/home.ts", "watch_dir": "src" },
   "assets": {
-    "directory": "./resources/public",
+    "directory": "./public",
     "binding": "ASSETS"
   },
   "env": {
