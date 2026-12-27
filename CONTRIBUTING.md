@@ -11,7 +11,10 @@ You can also see notes on how to setup a development environment at [DEVELOPERS.
 ### Running tests
 
 ```console
-$ lein test
+$ npm ci
+$ npm run check
+$ npm test
+$ npm run build
 ```
 
 ### Pull requests for bugs

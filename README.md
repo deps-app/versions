@@ -5,6 +5,8 @@
 
 Versions is a tool for tracking your Clojure project's dependencies. You can add a badge to your GitHub README to show whether your dependencies are current or out of date. It supports Leiningen and Boot.
 
+The TypeScript service runs on Cloudflare Workers. It serves the homepage and static files through Workers Static Assets and caches dependency reports, badges, and upstream metadata. See [DEVELOPERS.md](DEVELOPERS.md) for local setup, caching, deployment, and rollback.
+
 Versions is based off the fine work that [Hashobject](http://hashobject.com) has done on [Jarkeeper](https://github.com/hashobject/jarkeeper.com). Versions was forked and launched after the Jarkeeper service stopped running in late 2017.
 
 If you find Deps Versions useful, consider looking at [Deps](https://www.deps.co) for your private Maven repository hosting. Thanks! 

@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "deps-versions-local",
+  "workers_dev": true,
+  "version_metadata": { "binding": "VERSION" },
+  "limits": { "subrequests": 220 },
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "build": { "command": "node scripts/home.ts", "watch_dir": "src" },
+  "assets": {
+    "directory": "./resources/public",
+    "binding": "ASSETS"
+  },
+  "env": {
+    "production": {
+      "name": "deps-versions",
+      "workers_dev": false,
+      "preview_urls": true,
+      "version_metadata": { "binding": "VERSION" },
+      "routes": [{ "pattern": "versions.deps.co/*", "zone_name": "deps.co" }]
+    }
+  }
+}

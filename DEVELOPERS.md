@@ -1,24 +1,63 @@
-# Developers
+# Deps Versions on Cloudflare Workers
 
-## Running
+## Local development
 
-```console
-$ docker-compose up
-$ lein repl
-user> (go)
+Use Node.js 24 and npm. Wrangler runs the Worker locally with the same asset binding used in production.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run build
+npm run dev
 ```
 
-## Styles
+The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central.
 
-```console
-$ grunt build # one off build
-$ grunt watch # watch for changes and rebuild
+Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `resources/public` as assets. The existing stylesheet is checked in. To change it, edit `frontend/styl` and run `npm ci && npx grunt build` in `frontend`.
+
+## What gets checked
+
+The Worker looks on the default branch of a public GitHub repository for the first usable `project.clj`, `build.boot` or `deps.edn`, in that order. The Clojure parser reads data without executing the build. Computed expressions, local roots and Git dependencies can be skipped. For Leiningen, simple unquoted references to earlier string definitions are supported. Clojure and ClojureScript themselves are excluded.
+
+Status badges count direct dependencies. HTML and JSON also show Leiningen plugins, nonnumeric profiles and deps.edn aliases. Alias overrides take precedence over extra dependencies. Replacement dependencies take precedence over both. The comparison uses numeric releases from Maven metadata, including multi-part versions. It skips snapshots and qualified releases. As in the old service, an artifact with no known newer release counts as current. A registry timeout or server error fails the check.
+
+## Cost and freshness
+
+- Registry metadata comes from Clojars and [Google Cloud's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror). The direct Maven Central endpoint returned HTTP 403 from the deployed Worker. Newly published releases may take time to reach the mirror.
+- [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) serves the homepage, CSS, icons and images without invoking the script. Example badges load lazily.
+- Dynamic requests invoke the Worker even on a cache hit. The [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) stores rendered responses and reports in the serving data center. Query strings do not bypass the cache. HTML, JSON and status images share a 30-minute freshness window. Browsers can reuse them for five minutes.
+- A complete report stays available for up to a day for fallback on errors. A stale response gets a short edge lifetime. Missing projects are cached for ten minutes. Download badges last six hours, or one hour for a missing artifact.
+- The Worker requests edge caching for GitHub files for ten minutes and registry responses for six hours. A bounded in-memory cache shares up to 2,048 release results across requests in a warm isolate. No Redis, KV, database, cron or background polling is required.
+- On [Workers Paid](https://developers.cloudflare.com/workers/platform/limits/), the Worker caps each cold request at 100 uncached coordinates, three at a time. The configured 220 subrequests cover two registries per coordinate plus GitHub, cache operations and assets. A red badge can finish after the first outdated batch. If more work is required, the Worker saves progress and returns HTTP 503 with `Retry-After` until a later request completes the check. Project pages request up to three automatic browser refreshes. Resume requests need to reach the same data center before eviction. Cache entries are best effort.
+- Upstream reads time out after six seconds each. The size limits are 128 KiB per manifest, 512 KiB per metadata file and 1 MiB per downloads response. Monitor CPU time, errors and requests in the Cloudflare dashboard.
+
+## Automatic releases
+
+[GitHub Actions](https://github.com/deps-app/versions/actions/workflows/test.yml) runs type checking, unit tests and a production bundle dry run on pull requests and pushes to `master`. Pull requests never deploy. A passing push to `master` automatically runs these steps in order.
+
+1. Upload a tagged candidate to `deps-versions` and test its [version URL](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/). The run summary links to the candidate. Failed checks stop the release.
+2. Verify the commit still heads `master`. Promote the exact tested version on [versions.deps.co](https://versions.deps.co).
+3. Wait for the edge to serve the new `X-Versions-Release` header and repeat the live checks. If production fails twice, the script restores the previous version and rechecks it, provided nobody else has deployed in the meantime.
+
+Deployments run one at a time. To redeploy the current revision, use **Run workflow** on `master`. The deployed version’s message records the Git commit. A manual traffic split blocks the script to avoid overwriting a gradual rollout.
+
+The `cloudflare-deploy` GitHub environment admits only `master`. It supplies the `CLOUDFLARE_ACCOUNT_ID` variable and `CLOUDFLARE_API_TOKEN` secret. For rotation, create a token for external CI/CD in the settings of the `deps-versions` Worker and update the environment secret. Verify a deployment before revoking the old token. The release script uses version uploads and deployments so it needs no DNS or route edits.
+
+## Verification and rollback
+
+Run these from the repository root after `npm ci`. Pass a Worker version ID as a second argument to wait for that release.
+
+```sh
+npm run deploy  # upload only, then use the printed Version Preview URL
+node scripts/smoke.ts "$PREVIEW_URL"
+node scripts/smoke.ts https://versions.deps.co
 ```
 
-## Heroku
+The checks make live requests and assume a stable Cloudflare data center for the repeated cache hit. For manual recovery, authenticate with `npx wrangler login`, check the Deps account with `npx wrangler whoami` and set `CLOUDFLARE_ACCOUNT_ID` to that account. Use `npx wrangler deployments list --env production` to identify a known good version and `npx wrangler rollback VERSION_ID --env production` to restore it. Verify production and revert the bad commit on `master` before the next release.
 
-Heroku Redis maxmemory-policy is `volatile-lru`
+## Infrastructure
 
-```console
-$ heroku redis:maxmemory --policy volatile-lru
-```
+The production route is `versions.deps.co/*` on the proxied `versions.deps.co` CNAME. The zone’s **Deps Versions HTTPS** rule redirects HTTP to HTTPS for this hostname only. If changing triggers, review `wrangler.jsonc` and use `npx wrangler triggers deploy --env production` with a route-authorized login. For initial provisioning only, `npm run deploy:production` publishes immediately and configures triggers.
+
+The Heroku origin remains available during the transition. Its GitHub deployment webhook is disabled. To return to that origin in an emergency, first check its health and certificate, remove the Worker route and return the CNAME for `versions.deps.co.herokudns.com` to DNS-only mode. Pause automatic deployments during recovery.

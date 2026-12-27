@@ -19,3 +19,8 @@ lein.bat
 ssl/
 deploy.yaml
 .env
+
+/node_modules/
+/.wrangler/
+.dev.vars*
+/resources/public/index.html

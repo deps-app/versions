@@ -1,0 +1,14 @@
+/*
+  Referrer-Policy: strict-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: script-src 'none'; base-uri 'none'; form-action 'self'; object-src 'none'
+
+/
+  Cache-Control: public, max-age=3600
+/app.css
+  Cache-Control: public, max-age=86400
+/images/*
+  Cache-Control: public, max-age=604800
+/favicon.ico
+  Cache-Control: public, max-age=604800

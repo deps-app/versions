@@ -1,0 +1,126 @@
+import { EdgeCache, hour } from "./cache.ts";
+import { downloads, lookup, Pending, type Fetch } from "./lookup.ts";
+import { projectPage } from "./views.ts";
+
+type Env = { VERSION: { id: string }; ASSETS: Pick<Fetcher, "fetch"> };
+const route = /^\/([\w-][\w.-]{0,99})\/(?!\.{1,2}(?:\/|$))([\w.-]{1,100})(?:\/(status\.svg|status\.png|status\.json|downloads\.svg))?\/?$/;
+const headers = {
+  "Referrer-Policy": "strict-origin",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Content-Security-Policy": "script-src 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+};
+
+function redirect(location: string) {
+  return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+async function find(request: Request) {
+  if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")
+      || Number(request.headers.get("content-length") ?? Infinity) > 4096) {
+    return new Response("Expected a repository name", { status: 400 });
+  }
+  const slug = new URLSearchParams(await request.text()).get("repo-url")?.trim()
+    .replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "");
+  const match = route.exec("/" + slug);
+  return match && !match[3] ? redirect("/" + match[1] + "/" + match[2]) : redirect("/");
+}
+
+async function badge(env: Env, origin: string, file: string, count?: string | null) {
+  const asset = await env.ASSETS.fetch(origin + "/images/" + file);
+  if (!asset.ok) throw new Error("Missing badge template");
+  const body = count ? (await asset.text()).replaceAll("PLACEHOLDER", count) : asset.body;
+  return new Response(body, { headers: {
+    "Content-Type": file.endsWith(".png") ? "image/png" : "image/svg+xml",
+    "Last-Modified": new Date().toUTCString(),
+  } });
+}
+
+async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch) {
+  const url = new URL(request.url);
+  if (url.hostname === "versions.deps.co" && url.protocol === "http:") {
+    url.protocol = "https:";
+    return Response.redirect(url.href, 301);
+  }
+  if (request.method === "POST" && url.pathname === "/find") return find(request);
+  if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+  if (url.pathname === "/") return env.ASSETS.fetch(request);
+  const match = route.exec(url.pathname);
+  if (!match) return /^\/[^/]+$/.test(url.pathname) ? redirect("/") : new Response(null, { status: 404 });
+
+  const [, owner, repo, file = "index"] = match;
+  // Ignore query strings and request headers, including Range, on cache reads.
+  const slug = owner + "/" + repo;
+  const path = "view/" + env.VERSION.id + "/" + (file === "downloads.svg" ? slug : slug.toLowerCase()) + "/" + file;
+  let response = await cache.get(path);
+  const hit = !!response;
+  if (!response) {
+    let ttl: number;
+    if (file === "downloads.svg") {
+      const count = await downloads(fetcher, owner, repo);
+      response = await badge(env, url.origin, count ? file : "no-downloads.svg", count);
+      ttl = count ? 6 * hour : hour;
+    } else {
+      const isBadge = file === "status.svg" || file === "status.png";
+      const data = await lookup(cache, fetcher, owner, repo, isBadge);
+      if (!data) {
+        if (file === "index") return redirect("/");
+        return new Response("Project not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
+      }
+      ttl = data.ttl;
+      if ("outdated" in data || isBadge) {
+        const outdated = "outdated" in data ? data.outdated : data.project.dependencies.stats["is-out-of-date"];
+        response = await badge(env, url.origin, (outdated ? "out-of-date" : "up-to-date") + file.slice(-4));
+      } else if (file === "status.json") {
+        response = Response.json(data.project);
+      } else {
+        response = new Response(projectPage(data.project), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+    }
+    cache.put(path, response.clone(), ttl);
+  }
+  const result = new Response(response.body, response);
+  result.headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=30");
+  result.headers.set("X-Versions-Cache", hit ? "HIT" : "MISS");
+  result.headers.delete("Age");
+  return result;
+}
+
+export async function handle(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch) {
+  let response: Response;
+  try {
+    response = await render(request, env, cache, fetcher);
+  } catch (error) {
+    if (error instanceof Pending) {
+      response = new Response("Checking dependencies. Please retry shortly.", {
+        status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "2" },
+      });
+      // Resume larger projects automatically in a browser, with a hard stop
+      // if the local cache is unavailable. API clients use Retry-After.
+      const url = new URL(request.url);
+      const attempt = Number(url.searchParams.get("retry"));
+      if (!route.exec(url.pathname)?.[3] && Number.isInteger(attempt) && attempt >= 0 && attempt < 3) {
+        response.headers.set("Refresh", `2; url=${url.pathname}?retry=${attempt + 1}`);
+      }
+    } else {
+      console.warn(String(error));
+      response = new Response("Unable to check dependencies.", {
+        status: 502, headers: { "Cache-Control": "no-store", "Retry-After": "60" },
+      });
+    }
+  }
+  const result = new Response(request.method === "HEAD" ? null : response.body, response);
+  result.headers.set("X-Versions-Release", env.VERSION.id);
+  for (const [name, value] of Object.entries(headers)) result.headers.set(name, value);
+  if (new URL(request.url).hostname === "versions.deps.co") {
+    result.headers.set("Strict-Transport-Security", "max-age=31536000");
+  }
+  return result;
+}
+
+export default {
+  fetch(request, env, ctx) {
+    const cache = new EdgeCache(new URL(request.url).origin, caches.default, ctx);
+    return handle(request, env, cache, fetch);
+  },
+} satisfies ExportedHandler<Env>;
