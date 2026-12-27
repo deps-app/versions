@@ -128,12 +128,16 @@ test("Boot takes priority over deps.edn and common coordinates are reused across
 });
 
 test("downloads use both Clojars names, format counts and cache missing artifacts", async () => {
-  for (const [count, output] of [[0, "0"], [9999, "9999"], [10000, "10K"], [100999, "100K"], [1000000, "1000K"], [null, "no"]]) {
+  for (const [count, output] of [
+    [0, "0"], [9_999, "9999"], [10_000, "10K"], [10_999, "10K"], [100_999, "100K"],
+    [999_999, "999K"], [1_000_000, "1M"], [1_999_999, "1M"], [8_012_345, "8M"],
+    [999_999_999, "999M"], [1_000_000_000, "1B"], [1_999_999_999, "1B"], [null, "no"],
+  ]) {
     const { get, requests } = worker(url =>
       url.endsWith("/artifacts/pkg") && count !== null ? Response.json({ downloads: count }) : missing());
     for (let i = 0; i < 2; i++) {
       const svg = await (await get("/org/pkg/downloads.svg")).text();
-      assert.ok(svg.includes(">" + output + "</text>"));
+      assert.ok(svg.includes(">" + output + "</text>"), `${count} downloads should display ${output}`);
       assert.ok(!svg.includes("PLACEHOLDER"));
     }
     assert.equal(requests.length, 2);
