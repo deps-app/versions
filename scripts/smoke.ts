@@ -7,13 +7,29 @@ import type { Report } from "../src/report.ts";
 const base = process.argv[2];
 assert(base, "Usage: node scripts/smoke.ts <preview URL>");
 const repo = "/clojurewerkz/elastisch";
+let retriesRemaining = 2;
 
 async function request(path: string, status = 200, init?: RequestInit) {
-  const response = await fetch(new URL(path, base), {
-    ...init, redirect: "manual", signal: AbortSignal.timeout(60000),
-  });
-  const cache = response.headers.get("x-versions-cache") ?? "-";
-  console.log(response.status, cache, init?.method ?? "GET", path);
+  const method = init?.method ?? "GET";
+  async function send() {
+    const response = await fetch(new URL(path, base), {
+      ...init, redirect: "manual", signal: AbortSignal.timeout(60000),
+    });
+    const cache = response.headers.get("x-versions-cache") ?? "-";
+    console.log(response.status, cache, method, path);
+    return response;
+  }
+
+  let response = await send();
+  const retryAfter = response.headers.get("Retry-After") ?? "";
+  if (response.status === 502 && (method === "GET" || method === "HEAD") &&
+      retriesRemaining > 0 && /^\d+$/.test(retryAfter) && Number(retryAfter) <= 60) {
+    retriesRemaining--;
+    await response.body?.cancel();
+    console.log("Retrying", method, path, "after", retryAfter, "seconds");
+    await delay(Number(retryAfter) * 1000);
+    response = await send();
+  }
   assert.equal(response.status, status, path);
   return response;
 }
