@@ -30,8 +30,8 @@ ${body}
 
 export function home() {
   const examples = [
-    ["Reagent", "reagent-project/reagent"], ["Leiningen", "technomancy/leiningen"],
-    ["boot-reload", "adzerk-oss/boot-reload"], ["Elastisch", "clojurewerkz/elastisch"],
+    ["Reagent", "reagent-project/reagent"], ["Cheshire", "dakrone/cheshire"],
+    ["clj-http", "dakrone/clj-http"], ["Elastisch", "clojurewerkz/elastisch"],
     ["Instaparse", "Engelberg/instaparse"], ["Eastwood", "jonase/eastwood"],
   ];
   return page("identify out of date dependencies", `
