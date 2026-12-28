@@ -126,7 +126,7 @@ form .icon { margin-left: 5px; }
 .samples h2 { margin-bottom: 20px; }
 .examples {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 26px 24px;
 }
 .examples a {
@@ -134,9 +134,11 @@ form .icon { margin-left: 5px; }
   flex-direction: column;
   align-items: flex-start;
   justify-self: start;
+  max-width: 100%;
   gap: 8px;
   font-weight: 550;
 }
+.examples img { max-width: 100%; object-fit: contain; }
 
 .report-group { display: grid; grid-template-columns: 30% minmax(0, 1fr); margin: 30px 0; }
 .report-group h2 { display: flex; gap: 10px; align-items: center; margin: 11px 10px 11px 0; }
@@ -209,6 +211,7 @@ dialog .copy { order: 2; background: #123d34; color: white; width: 100%; padding
 dialog .copy:hover { background: var(--accent); }
 
 @media (max-width: 930px) {
+  .examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .report-group { grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 24px 0; }
   .report-group h2 { margin: 0; }
   .exclusion-note { margin-top: 6px; }
@@ -245,8 +248,7 @@ dialog .copy:hover { background: var(--accent); }
   footer { flex-direction: column; align-items: flex-start; line-height: 1.65; }
 }
 @media (max-width: 500px) {
-  .examples { grid-template-columns: 1fr; gap: 18px; }
-  .examples a { flex-flow: row wrap; align-items: center; justify-content: space-between; justify-self: stretch; }
+  .examples { gap: 20px 12px; }
   .hero .layers { width: 94px; right: 0; top: -6px; }
   h1 { font-size: 34px; }
   .entry { font-size: 13px; gap: 8px; }

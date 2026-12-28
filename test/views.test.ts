@@ -15,7 +15,8 @@ test("the homepage searches GitHub and shows a dependency badge for every exampl
   assert.match(html, /method="post" action="\/find"/);
   assert.match(html, /name="repo-url"/);
   const examples = [...html.matchAll(/<a href="(\/[\w.-]+\/[\w.-]+)">([\s\S]*?)<\/a>/g)];
-  assert(examples.length > 0);
+  assert.equal(examples.length, 8);
+  assert.equal(new Set(examples.map(([, path]) => path)).size, 8);
   for (const [, path, contents] of examples) {
     assert.ok(contents.includes(`src="${path}/status.svg"`), path);
     assert.match(contents, /<img [^>]*alt="[^"]+"/);

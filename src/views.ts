@@ -43,6 +43,7 @@ export function home() {
   const examples = [
     "Engelberg/instaparse", "seancorfield/next-jdbc", "reagent-project/reagent",
     "dakrone/cheshire", "dakrone/clj-http", "clojurewerkz/elastisch", "jonase/eastwood",
+    "clojure/tools.build",
   ];
   return page("identify out of date dependencies", `
 <div class="hero landing"><div>
