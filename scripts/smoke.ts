@@ -57,7 +57,7 @@ assert.equal(form.headers.get("location"), repo);
 
 const json = await (await request(repo + "/status.json")).json<Report>();
 assert.equal(json.name, repo.slice(1));
-assert.equal(json.stats.total, json.stats["out-of-date"] + json.stats["up-to-date"]);
+assert.equal(json.stats.total, json.stats["out-of-date"] + json.stats["up-to-date"] + json.stats.excluded);
 for (const name of ["cheshire", "org.elasticsearch/elasticsearch"]) {
   const dep = json.dependencies.dependencies.find(d => d.name === name);
   assert(dep?.["latest-version"], name);

@@ -41,20 +41,22 @@ export function newer(version: string, latest: string | null) {
 export type Checked = ReturnType<typeof check>;
 function check(dep: Dependency, versions: Map<string, string | null>) {
   const latest = versions.get(coordinate(dep.name) ?? "") ?? null;
-  const outdated = newer(dep.version, latest);
+  const available = newer(dep.version, latest);
+  const outdated = !dep.excluded && available;
   return {
     ...dep,
-    "is-up-to-date": !outdated,
+    "is-up-to-date": !dep.excluded && !outdated,
     "is-out-of-date": outdated,
-    "latest-version": outdated ? latest! : dep.version,
+    "latest-version": available ? latest! : dep.version,
   };
 }
 
 function stats(deps: Checked[]) {
   const total = deps.length;
   const old = deps.filter(d => d["is-out-of-date"]).length;
+  const excluded = deps.filter(d => d.excluded).length;
   return {
-    total, "up-to-date": total - old, "out-of-date": old,
+    total, excluded, "up-to-date": total - old - excluded, "out-of-date": old,
     "is-up-to-date": old === 0, "is-out-of-date": old > 0,
   };
 }
@@ -71,7 +73,7 @@ export function report(owner: string, repo: string, manifest: Manifest, versions
   const profiles = Object.fromEntries(manifest.profiles.map(([name, deps]) => [name, group(deps)]));
   const profileDeps = Object.values(profiles).flatMap(p => p.dependencies);
   return {
-    name: manifest.name, version: manifest.version, description: manifest.description,
+    file: manifest.file, name: manifest.name, version: manifest.version, description: manifest.description,
     github: { owner, name: repo, url: `https://github.com/${owner}/${repo}` },
     dependencies,
     plugins: { plugins, stats: stats(plugins) },

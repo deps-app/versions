@@ -3,8 +3,13 @@ import { parser } from "@nextjournal/lezer-clojure";
 
 export const files = ["project.clj", "build.boot", "deps.edn"] as const;
 export type FileName = typeof files[number];
-export type Dependency = { name: string; version: string };
+export type Dependency = {
+  name: string;
+  version: string;
+  excluded?: true;
+};
 export type Manifest = {
+  file: FileName;
   name: string;
   version: string | null;
   description: string | null;
@@ -42,6 +47,15 @@ export function parseManifest(file: FileName, source: string, repo: string): Man
 
   const text = (node: Node) => node ? source.slice(node.from, node.to) : "";
   const definitions = new Map<string, string>();
+  function excluded(node: Node): boolean {
+    for (let parent = node?.parent; parent && ["Meta", "Quote", "SyntaxQuote"].includes(parent.name); parent = parent.parent) {
+      if (parent.name !== "Meta") continue;
+      const metadata = parent.firstChild?.lastChild;
+      if (metadata?.name === "Keyword" && text(metadata) === ":antq/exclude") return true;
+      if (metadata?.name === "Map" && text(map(metadata).get("antq/exclude")) === "true") return true;
+    }
+    return false;
+  }
   function literal(node: Node): string | null {
     if (node?.name === "Unquote") return definitions.get(text(node.lastChild ?? undefined)) ?? null;
     if (node?.name !== "String") return null;
@@ -63,40 +77,49 @@ export function parseManifest(file: FileName, source: string, repo: string): Man
     return result;
   }
   const map = (node: Node) => fields(node?.name === "Map" ? children(node) : []);
-  function dependency(name: string, version: string | null): Dependency[] {
+  function dependency(name: string, version: string | null, excluded = false): Dependency[] {
     if (!version || version.length > 256 || name.length > 512) return [];
     if (name === "org.clojure/clojure" || name === "org.clojure/clojurescript") return [];
-    return [{ name, version }];
+    const result: Dependency = { name, version };
+    if (excluded) result.excluded = true;
+    return [result];
   }
   function vector(node: Node) {
     if (node?.name !== "Vector") return [];
     return children(node).flatMap(entry => {
       if (entry.name !== "Vector") return [];
       const [name, version] = children(entry);
-      return dependency(text(name), literal(version));
+      return dependency(text(name), literal(version), excluded(entry) || excluded(name));
     });
   }
-  function edn(deps: Fields) {
-    return [...deps.keys()].sort().flatMap(name => {
-      const config = deps.get(name);
-      return dependency(name, literal(config) ?? literal(map(config).get("mvn/version")));
-    });
+  function edn(...sources: Node[]) {
+    const deps = new Map<string, Dependency[]>();
+    for (const source of sources) {
+      if (source?.name !== "Map") continue;
+      const pairs = children(source);
+      for (let i = 0; i + 1 < pairs.length; i += 2) {
+        const key = pairs[i], config = pairs[i + 1];
+        const name = text(key);
+        const version = literal(config) ?? literal(map(config).get("mvn/version"));
+        deps.set(name, dependency(name, version, excluded(key) || excluded(config)));
+      }
+    }
+    return [...deps.keys()].sort().flatMap(name => deps.get(name)!);
   }
 
   const result: Manifest = {
-    name: repo, version: null, description: null, dependencies: [], plugins: [], profiles: [],
+    file, name: repo, version: null, description: null, dependencies: [], plugins: [], profiles: [],
   };
   const forms = children(tree.topNode);
   if (file === "deps.edn") {
     if (forms[0]?.name !== "Map") return null;
     const root = map(forms[0]);
-    result.dependencies = edn(map(root.get("deps")));
+    result.dependencies = edn(root.get("deps"));
     const aliases = map(root.get("aliases"));
     for (const alias of [...aliases.keys()].sort()) {
       const options = map(aliases.get(alias));
-      const deps = options.has("replace-deps") ? map(options.get("replace-deps"))
-        : new Map([...map(options.get("extra-deps")), ...map(options.get("override-deps"))]);
-      const entries = edn(deps);
+      const entries = options.has("replace-deps") ? edn(options.get("replace-deps"))
+        : edn(options.get("extra-deps"), options.get("override-deps"));
       if (entries.length) result.profiles.push([alias, entries]);
     }
     return result;

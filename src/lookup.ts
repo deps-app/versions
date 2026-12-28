@@ -70,7 +70,7 @@ function remaining(started: number) {
 export async function lookup(
   cache: EdgeCache, fetcher: Fetch, owner: string, repo: string, badgeOnly: boolean,
 ): Promise<Lookup> {
-  const key = "report/" + (owner + "/" + repo).toLowerCase();
+  const key = "report/v2/" + (owner + "/" + repo).toLowerCase();
   const cached = await (await cache.get(key))?.json<Snapshot>();
   if (cached && remaining(cached.checked) > 0) {
     return cached.result ? { project: cached.result, ttl: remaining(cached.checked) } : null;
@@ -85,7 +85,7 @@ export async function lookup(
     }
     const started = partial?.started ?? Date.now();
     const versions = new Map(partial?.done);
-    const dependencies = badgeOnly ? project.dependencies
+    const dependencies = badgeOnly ? project.dependencies.filter(dep => !dep.excluded)
       : [...project.dependencies, ...project.plugins, ...project.profiles.flatMap(p => p[1])];
     const missing = new Set<string>();
     for (const { name } of dependencies) {
@@ -98,7 +98,7 @@ export async function lookup(
 
     // A single newer release settles a red badge. Never infer a green badge
     // or publish report totals until all required checks have finished.
-    const outdated = () => project.dependencies.some(dep =>
+    const outdated = () => dependencies.some(dep =>
       newer(dep.version, versions.get(coordinate(dep.name) ?? "") ?? null));
     const paths = [...missing].slice(0, batchSize);
     let checked = 0;
@@ -111,7 +111,9 @@ export async function lookup(
     }
 
     const ttl = Math.max(1, remaining(started));
-    if (checked < missing.size || (badgeOnly && (project.plugins.length || project.profiles.length))) {
+    const skipped = badgeOnly && (dependencies.length < project.dependencies.length ||
+      project.plugins.length > 0 || project.profiles.length > 0);
+    if (checked < missing.size || skipped) {
       if (!partial || versions.size > partial.done.length) {
         cache.json("partial/" + key, { project, done: [...versions], started }, ttl);
       }

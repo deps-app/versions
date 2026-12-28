@@ -79,7 +79,7 @@ test("HTML, JSON, PNG and SVG reuse the same report and cache GETs independently
   assert.equal(data.dependencies.dependencies[0]["latest-version"], "2.0");
   assert.equal(data.plugins.stats["up-to-date"], 1);
   assert.equal(data.profiles.profiles?.dev.stats.total, 1);
-  assert.deepEqual(data.stats, { total: 4, "up-to-date": 2, "out-of-date": 2, "is-up-to-date": false, "is-out-of-date": true });
+  assert.deepEqual(data.stats, { total: 4, excluded: 0, "up-to-date": 2, "out-of-date": 2, "is-up-to-date": false, "is-out-of-date": true });
   assert.equal(requests.length, 3);
   const html = await (await get("/Org/pkg")).text();
   assert.match(html, /&lt;script&gt;bad/);
@@ -217,4 +217,65 @@ test("a rendered badge cannot extend the lifetime of an older report", async t =
   version = "2";
   t.mock.timers.tick(101_000);
   assert.match(await (await get("/org/aging/status.svg")).text(), /up to date/);
+});
+
+test("badges ignore excluded releases and full reports resume to resolve them", async () => {
+  const { get, requests } = worker(url => {
+    if (url.endsWith("/deps.edn")) return new Response(`{:deps {
+      exclusion-held ^:antq/exclude {:mvn/version "1"}
+      exclusion-current {:mvn/version "2"}}
+      :aliases {:dev {:extra-deps {exclusion-extra ^{:antq/exclude true} {:mvn/version "1"}}}}}`);
+    if (url.includes("githubusercontent")) return missing();
+    return xml("2");
+  });
+  assert.match(await (await get("/org/excluded/status.svg")).text(), /up to date/);
+  assert.equal(requests.filter(url => url.includes("exclusion-held") || url.includes("exclusion-extra")).length, 0);
+  assert.equal(requests.length, 5);
+  const data = await (await get("/org/excluded/status.json")).json<Report>();
+  assert.equal(data.file, "deps.edn");
+  assert.deepEqual(data.stats, {
+    total: 3, excluded: 2, "up-to-date": 1, "out-of-date": 0, "is-up-to-date": true, "is-out-of-date": false,
+  });
+  assert.equal(data.dependencies.dependencies.find(dep => dep.name === "exclusion-held")?.["latest-version"], "2");
+  assert.equal(data.profiles.profiles?.dev.dependencies[0]["latest-version"], "2");
+  assert.equal(requests.length, 9);
+  assert.match(await (await get("/org/excluded/status.svg?fresh=1")).text(), /up to date/);
+  assert.equal(requests.length, 9);
+});
+
+test("all-excluded badges need no registry lookup and never cache incomplete reports", async () => {
+  const { get, requests } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [^:antq/exclude [exclusion-only "1"]])') : xml("2"));
+  assert.match(await (await get("/org/excluded-only/status.svg")).text(), /up to date/);
+  assert.equal(requests.length, 1);
+  const data = await (await get("/org/excluded-only/status.json")).json<Report>();
+  assert.equal(data.stats.excluded, 1);
+  assert.equal(data.stats["up-to-date"], 0);
+  assert.equal(data.stats["out-of-date"], 0);
+  assert.equal(data.dependencies.dependencies[0]["latest-version"], "2");
+  assert.equal(requests.length, 3);
+});
+
+test("a known excluded upgrade cannot trigger an early red badge", async () => {
+  const { get, requests } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [^:antq/exclude [exclusion-known "1"] [exclusion-known "2"]])') : xml("2"));
+  await get("/org/exclusion-seed/status.json");
+  assert.match(await (await get("/org/exclusion-known/status.svg")).text(), /up to date/);
+  assert.equal(requests.length, 4);
+});
+
+test("old full and partial report caches cannot bypass exclusion parsing", async () => {
+  const { get, entries, requests } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [^:antq/exclude [exclusion-migration "1"]])') : xml("2"));
+  for (const [key, body] of [
+    ["report/org/migrated", { checked: Date.now(), result: { stale: true } }],
+    ["partial/report/org/migrated", { project: { dependencies: [{ name: "stale", version: "1" }] }, done: [], started: Date.now() }],
+  ] as const) {
+    entries.set(origin + "/_versions/v1/" + key, { body: Response.json(body), expires: Date.now() + 3600_000 });
+  }
+  const data = await (await get("/org/migrated/status.json")).json<Report>();
+  assert.equal(data.file, "project.clj");
+  assert.equal(data.stats.excluded, 1);
+  assert.equal(data.dependencies.dependencies[0].name, "exclusion-migration");
+  assert.equal(requests.length, 3);
 });
