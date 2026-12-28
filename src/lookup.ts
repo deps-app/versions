@@ -132,18 +132,20 @@ async function readReleases(paths: string[], versions: Map<string, string | null
 type Progress = { project: Manifest; done: [string, string | null][]; started: number };
 type Snapshot = { checked: number; result: Report | null };
 type BadgeStatus = { checked: number; outdated: boolean } | { checked: number; result: null };
-type Age = { ttl: number; staleUntil?: number };
-type Lookup = ({ project: Report } & Age) | ({ outdated: boolean } & Age) | null;
+type Age = { expires: number; stale?: true };
+type Lookup = ({ project: Report } | { outdated: boolean } | { missing: true }) & Age;
 export class Pending extends Error {}
 const batchSize = 100;
 const freshSeconds = 1800;
+const missingSeconds = 600;
+const downloadFresh = 24 * hour;
+const downloadRetention = 48 * hour;
 function remaining(started: number, fresh = freshSeconds) {
   return Math.floor((started + fresh * 1000 - Date.now()) / 1000);
 }
 
-function fallback(checked: number): Age {
-  const staleUntil = Math.min(Date.now() + 60_000, checked + 24 * hour * 1000);
-  return { staleUntil, ttl: Math.floor((staleUntil - Date.now()) / 1000) };
+function fallback(checked: number, retention = 24 * hour): Age {
+  return { expires: Math.min(Date.now() + 60_000, checked + retention * 1000), stale: true };
 }
 
 export async function lookup(
@@ -157,11 +159,14 @@ export async function lookup(
     badgeOnly ? cache.get(statusKey).then(response => response?.json<BadgeStatus>()) : undefined,
   ]);
   const latest = status && (!cached || status.checked > cached.checked) ? status : cached;
-  if (latest && remaining(latest.checked) > 0) {
-    metrics.report = "hit";
-    const ttl = remaining(latest.checked);
-    if ("outdated" in latest) return { outdated: latest.outdated, ttl };
-    return latest.result ? { project: latest.result, ttl } : null;
+  if (latest) {
+    const fresh = "result" in latest && latest.result === null ? missingSeconds : freshSeconds;
+    const expires = latest.checked + fresh * 1000;
+    if (expires > Date.now()) {
+      metrics.report = "hit";
+      if ("outdated" in latest) return { outdated: latest.outdated, expires };
+      return latest.result ? { project: latest.result, expires } : { missing: true, expires };
+    }
   }
   metrics.report = "miss";
   try {
@@ -170,10 +175,10 @@ export async function lookup(
     const project = partial?.project ?? await manifest(fetcher, owner, repo, metrics);
     if (!project) {
       const missing: Snapshot = { checked: Date.now(), result: null };
-      cache.json(key, missing, 600);
-      cache.json(statusKey, missing, 600);
+      cache.json(key, missing, missingSeconds);
+      cache.json(statusKey, missing, missingSeconds);
       metrics.report = "missing";
-      return null;
+      return { missing: true, expires: missing.checked + missingSeconds * 1000 };
     }
     const started = partial?.started ?? Date.now();
     const versions = new Map(partial?.done);
@@ -201,26 +206,26 @@ export async function lookup(
       checked += batch.length;
     }
 
-    const ttl = Math.max(1, remaining(started));
+    const expires = started + freshSeconds * 1000;
     const skipped = badgeOnly && (dependencies.length < project.dependencies.length ||
       project.plugins.length > 0 || project.profiles.length > 0);
     const unfinished = [...missing].some(path => !versions.has(path));
     if (unfinished || skipped) {
       if (!partial || versions.size > partial.done.length) {
-        cache.json("partial/" + key, { project, done: [...versions], started }, ttl);
+        cache.json("partial/" + key, { project, done: [...versions], started }, Math.max(1, remaining(started)));
         metrics.partialSaved++;
       }
       if (badgeOnly && (!unfinished || outdated())) {
         const status = { checked: started, outdated: outdated() };
         cache.json(statusKey, status, Math.max(1, remaining(started, 24 * hour)));
-        return { outdated: status.outdated, ttl };
+        return { outdated: status.outdated, expires };
       }
       metrics.pending++;
       throw new Pending();
     }
     const result = report(owner, repo, project, versions);
     cache.json(key, { checked: started, result }, Math.max(1, remaining(started, 24 * hour)));
-    return { project: result, ttl };
+    return { project: result, expires };
   } catch (error) {
     if (!latest || remaining(latest.checked, 24 * hour) <= 0) throw error;
     const data = "outdated" in latest ? { outdated: latest.outdated } : latest.result && { project: latest.result };
@@ -255,21 +260,21 @@ export async function downloads(
 ): Promise<Age & { count: string | null }> {
   const key = "downloads/v1/" + owner + "/" + repo;
   const cached = await (await cache.get(key))?.json<{ checked: number; count: string | null }>();
-  const fresh = cached?.count === null ? hour : 6 * hour;
+  const fresh = cached?.count === null ? hour : downloadFresh;
   if (cached && remaining(cached.checked, fresh) > 0) {
     metrics.report = "hit";
-    return { count: cached.count, ttl: remaining(cached.checked, fresh) };
+    return { count: cached.count, expires: cached.checked + fresh * 1000 };
   }
   metrics.report = "miss";
   try {
     const count = await downloadCount(fetcher, owner, repo, metrics);
     const checked = Date.now();
-    cache.json(key, { checked, count }, count === null ? hour : 24 * hour);
+    cache.json(key, { checked, count }, count === null ? hour : downloadRetention);
     if (count === null) metrics.report = "missing";
-    return { count, ttl: count === null ? hour : 6 * hour };
+    return { count, expires: checked + (count === null ? hour : downloadFresh) * 1000 };
   } catch (error) {
-    if (!cached || cached.count === null || remaining(cached.checked, 24 * hour) <= 0) throw error;
+    if (!cached || cached.count === null || remaining(cached.checked, downloadRetention) <= 0) throw error;
     metrics.report = "stale";
-    return { count: cached.count, ...fallback(cached.checked) };
+    return { count: cached.count, ...fallback(cached.checked, downloadRetention) };
   }
 }

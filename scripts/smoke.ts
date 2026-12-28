@@ -72,6 +72,12 @@ for (const ext of ["svg", "png"]) {
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync("public/images/" + status + "." + ext));
   const head = await request(path, 200, { method: "HEAD" });
   assert.equal(head.body, null);
+  const etag = image.headers.get("etag");
+  assert(etag);
+  const unchanged = await request(path, 304, { headers: { "If-None-Match": etag } });
+  assert.equal(unchanged.body, null);
+  assert.equal(unchanged.headers.get("etag"), etag);
+  assert.match(unchanged.headers.get("cache-control") ?? "", /max-age=\d+/);
 }
 for (let attempt = 0; attempt < 4; attempt++) {
   const repeat = await request(repo + "/status.svg?repeat=1");

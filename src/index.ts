@@ -1,4 +1,5 @@
 import { EdgeCache } from "./cache.ts";
+import { notModified } from "./conditional.ts";
 import { downloads, lookup, Pending, type Fetch, type Releases } from "./lookup.ts";
 import { Measurements } from "./metrics.ts";
 import { projectPage } from "./views.ts";
@@ -37,6 +38,34 @@ async function badge(env: Env, origin: string, file: string, count?: string | nu
   } });
 }
 
+function secondsLeft(expires: number) {
+  return Math.max(0, Math.floor((expires - Date.now()) / 1000));
+}
+
+function clientResponse(request: Request, response: Response, file: string, metrics: Measurements) {
+  const headers = new Headers(response.headers);
+  const remaining = secondsLeft(Number(headers.get("X-Versions-Expires")));
+  headers.delete("X-Versions-Expires");
+  headers.delete("Age");
+  if (headers.get("X-Versions-Cache") === "STALE") {
+    metrics.rendered = "stale";
+    metrics.stale = 1;
+  } else {
+    headers.set("X-Versions-Cache", metrics.rendered.toUpperCase());
+  }
+
+  const maxAge = file === "index" || file === "status.json" ? Math.min(300, remaining) : remaining;
+  const revalidate = Math.min(30, remaining - maxAge);
+  headers.set("Cache-Control", "public, max-age=" + maxAge +
+    (revalidate ? ", stale-while-revalidate=" + revalidate : ""));
+
+  if (notModified(request.headers, headers)) {
+    headers.delete("Content-Length");
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(response.body, { headers });
+}
+
 async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch, metrics: Measurements) {
   const url = new URL(request.url);
   const match = route.exec(url.pathname);
@@ -57,16 +86,16 @@ async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fet
   const slug = owner + "/" + repo;
   const path = "view/" + env.VERSION.id + "/" + (file === "downloads.svg" ? slug : slug.toLowerCase()) + "/" + file;
   let response = await cache.get(path);
-  const hit = !!response;
-  metrics.rendered = hit ? "hit" : "miss";
+  metrics.rendered = response ? "hit" : "miss";
   if (!response) {
     const isBadge = file === "status.svg" || file === "status.png";
     const data = file === "downloads.svg"
       ? await downloads(cache, fetcher, owner, repo, metrics)
       : await lookup(cache, fetcher, owner, repo, isBadge, { releases: env.RELEASES, metrics });
-    if (!data) {
+    if ("missing" in data) {
       if (file === "index") return redirect("/");
-      return new Response("Project not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
+      const ttl = Math.min(300, secondsLeft(data.expires));
+      return new Response("Project not found", { status: 404, headers: { "Cache-Control": "public, max-age=" + ttl } });
     }
     if ("count" in data) {
       response = await badge(env, url.origin, data.count ? file : "no-downloads.svg", data.count);
@@ -78,24 +107,16 @@ async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fet
     } else {
       response = new Response(projectPage(data.project), { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
-    if (data.staleUntil) response.headers.set("X-Versions-Stale-Until", String(data.staleUntil));
-    cache.put(path, response.clone(), data.ttl);
+    const body = await response.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", body);
+    response = new Response(body, response);
+    response.headers.set("ETag", `W/"${btoa(String.fromCharCode(...new Uint8Array(digest)))}"`);
+    response.headers.set("X-Versions-Expires", String(data.expires));
+    if (data.stale) response.headers.set("X-Versions-Cache", "STALE");
+    const ttl = secondsLeft(data.expires);
+    if (ttl > 0) cache.put(path, response.clone(), ttl);
   }
-  const result = new Response(response.body, response);
-  const staleUntil = Number(result.headers.get("X-Versions-Stale-Until"));
-  if (staleUntil) {
-    metrics.rendered = "stale";
-    metrics.stale = 1;
-    const ttl = Math.max(0, Math.floor((staleUntil - Date.now()) / 1000));
-    result.headers.set("Cache-Control", "public, max-age=" + ttl);
-    result.headers.delete("X-Versions-Stale-Until");
-    result.headers.set("X-Versions-Cache", "STALE");
-  } else {
-    result.headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=30");
-    result.headers.set("X-Versions-Cache", hit ? "HIT" : "MISS");
-  }
-  result.headers.delete("Age");
-  return result;
+  return clientResponse(request, response, file, metrics);
 }
 
 export async function handle(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch, metrics = new Measurements()) {

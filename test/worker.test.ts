@@ -100,6 +100,87 @@ test("HTML, JSON, PNG and SVG reuse the same report and cache GETs independently
   assert.equal(requests.length, 3);
 });
 
+test("conditional reads preserve the cached body and the original freshness deadline", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { get, requests } = worker(url => url.includes("clojars.org/api/")
+    ? Response.json({ downloads: 42 }) : new Response('(defproject app "1" :dependencies [])'));
+  for (const [file, policy] of [
+    ["", "300, stale-while-revalidate=30"], ["/status.json", "300, stale-while-revalidate=30"],
+    ["/status.svg", "1800"], ["/status.png", "1800"], ["/downloads.svg", "86400"],
+  ]) {
+    const path = "/conditional/pkg" + file;
+    const first = await get(path);
+    const tag = first.headers.get("ETag");
+    assert.ok(tag);
+    assert.equal(first.headers.get("Cache-Control"), "public, max-age=" + policy);
+    const before = requests.length;
+    for (const method of ["GET", "HEAD"]) {
+      const unchanged = await get(path, { method, headers: { "If-None-Match": tag } });
+      assert.equal(unchanged.status, 304);
+      assert.equal(unchanged.body, null);
+      assert.equal(unchanged.headers.get("ETag"), tag);
+      assert.equal(unchanged.headers.get("Cache-Control"), first.headers.get("Cache-Control"));
+      assert.equal(unchanged.headers.get("X-Versions-Expires"), null);
+    }
+    const modified = first.headers.get("Last-Modified");
+    if (modified) {
+      const byDate = await get(path, { headers: { "If-Modified-Since": modified } });
+      assert.equal(byDate.status, 304);
+    }
+    const again = await get(path, { headers: { "If-None-Match": '"different"' } });
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.arrayBuffer(), await first.arrayBuffer());
+    assert.equal(requests.length, before);
+  }
+  t.mock.timers.tick(1490_000);
+  const report = await get("/conditional/pkg");
+  assert.equal(report.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=10");
+  t.mock.timers.tick(300_000);
+  for (const file of ["", "/status.json", "/status.svg", "/status.png"]) {
+    const result = await get("/conditional/pkg" + file, { headers: { "If-None-Match": "*" } });
+    assert.equal(result.status, 304);
+    assert.equal(result.headers.get("Cache-Control"), "public, max-age=10");
+  }
+});
+
+test("download validators survive re-rendering and change with the displayed count", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let downloads = 42;
+  const { get, requests } = worker(() => Response.json({ downloads }));
+  const path = "/daily/pkg/downloads.svg";
+  const first = await get(path);
+  const tag = first.headers.get("ETag")!;
+  const headers = { "If-None-Match": tag };
+  t.mock.timers.tick(86400_000 - 5000);
+  const almost = await get(path, { headers });
+  assert.equal(almost.headers.get("Cache-Control"), "public, max-age=5");
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(5000);
+  const same = await get(path, { headers });
+  assert.equal(same.status, 304);
+  assert.equal(same.headers.get("Cache-Control"), "public, max-age=86400");
+  assert.equal(requests.length, 2);
+  assert.equal((await get(path)).status, 200);
+  downloads++;
+  t.mock.timers.tick(86400_000);
+  const changed = await get(path, { headers });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get("ETag"), tag);
+  assert.equal(changed.headers.get("X-Clojars-Downloads"), "43");
+});
+
+test("a conditional request cannot turn a missing project or an upstream error into a 304", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { get } = worker(missing);
+  const init = { headers: { "If-None-Match": "*" } };
+  const path = "/absent/project/status.svg";
+  assert.equal((await get(path, init)).status, 404);
+  t.mock.timers.tick(590_000);
+  assert.equal((await get(path, init)).headers.get("Cache-Control"), "public, max-age=10");
+  const failure = worker(() => new Response(null, { status: 500 }));
+  assert.equal((await failure.get(path, init)).status, 502);
+});
+
 test("badge skips optional dependencies and the report resumes with the same manifest", async () => {
   const { get, requests } = worker(url => {
     if (url.endsWith("/deps.edn")) return new Response('{:deps {lib "2"} :aliases {:dev {:extra-deps {plugin "1"}}}}');
@@ -373,16 +454,23 @@ test("downloads retain successful counts through outages but honor missing artif
   const { get } = worker(() => phase === 1 ? new Response("invalid") : phase === 2 ? missing() : Response.json({ downloads: 12345 }));
   assert.equal((await get("/stale/downloads/downloads.svg")).headers.get("X-Clojars-Downloads"), "12K");
   phase = 1;
-  t.mock.timers.tick(6 * 3600_000 + 1000);
+  t.mock.timers.tick(24 * 3600_000 + 1000);
   const stale = await get("/stale/downloads/downloads.svg");
   assert.equal(stale.headers.get("X-Versions-Cache"), "STALE");
   assert.equal(stale.headers.get("X-Clojars-Downloads"), "12K");
-  t.mock.timers.tick(24 * 3600_000);
+  t.mock.timers.tick(24 * 3600_000 - 6000);
+  const last = await get("/stale/downloads/downloads.svg", {
+    headers: { "If-None-Match": stale.headers.get("ETag")! },
+  });
+  assert.equal(last.status, 304);
+  assert.equal(last.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal(last.headers.get("Cache-Control"), "public, max-age=5");
+  t.mock.timers.tick(5000);
   assert.equal((await get("/stale/downloads/downloads.svg")).status, 502);
   phase = 0;
   await get("/stale/downloads/downloads.svg");
   phase = 2;
-  t.mock.timers.tick(6 * 3600_000 + 1000);
+  t.mock.timers.tick(24 * 3600_000 + 1000);
   const gone = await get("/stale/downloads/downloads.svg");
   assert.equal(gone.headers.get("X-Clojars-Downloads"), null);
   assert.match(await gone.text(), />no<\/text>/);
