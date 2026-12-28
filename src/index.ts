@@ -8,7 +8,6 @@ const headers = {
   "Referrer-Policy": "strict-origin",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "SAMEORIGIN",
-  "Content-Security-Policy": "script-src 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
 };
 
 function redirect(location: string) {
@@ -32,6 +31,7 @@ async function badge(env: Env, origin: string, file: string, count?: string | nu
   const body = count ? (await asset.text()).replaceAll("PLACEHOLDER", count) : asset.body;
   return new Response(body, { headers: {
     "Content-Type": file.endsWith(".png") ? "image/png" : "image/svg+xml",
+    ...(count ? { "X-Clojars-Downloads": count } : {}),
     "Last-Modified": new Date().toUTCString(),
   } });
 }
@@ -112,7 +112,11 @@ export async function handle(request: Request, env: Env, cache: EdgeCache, fetch
   const result = new Response(request.method === "HEAD" ? null : response.body, response);
   result.headers.set("X-Versions-Release", env.VERSION.id);
   for (const [name, value] of Object.entries(headers)) result.headers.set(name, value);
-  if (new URL(request.url).hostname === "versions.deps.co") {
+  const url = new URL(request.url);
+  const report = url.pathname !== "/" && result.headers.get("Content-Type")?.startsWith("text/html");
+  result.headers.set("Content-Security-Policy",
+    `script-src '${report ? "self" : "none"}'; base-uri 'none'; form-action 'self'; object-src 'none'`);
+  if (url.hostname === "versions.deps.co") {
     result.headers.set("Strict-Transport-Security", "max-age=31536000");
   }
   return result;

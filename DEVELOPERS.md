@@ -14,18 +14,20 @@ npm run dev
 
 The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central.
 
-Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`.
+Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`. The report loads `public/report.js` for the badge picker, version copying and the download count. Without JavaScript the report shows all badge snippets inline.
 
 ## What gets checked
 
 The Worker looks on the default branch of a public GitHub repository for the first usable `project.clj`, `build.boot` or `deps.edn`, in that order. The Clojure parser reads data without executing the build. Computed expressions, local roots and Git dependencies can be skipped. For Leiningen, simple unquoted references to earlier string definitions are supported. Clojure and ClojureScript themselves are excluded.
 
-Status badges count direct dependencies. HTML and JSON also show Leiningen plugins, nonnumeric profiles and deps.edn aliases. Alias overrides take precedence over extra dependencies. Replacement dependencies take precedence over both. The comparison uses numeric releases from Maven metadata, including multi-part versions. It skips snapshots and qualified releases. As in the old service, an artifact with no known newer release counts as current. A registry timeout or server error fails the check.
+Status badges count direct dependencies without `^:antq/exclude` metadata. HTML and JSON also show Leiningen plugins, nonnumeric profiles and deps.edn aliases. Alias overrides take precedence over extra dependencies. Replacement dependencies take precedence over both. The comparison uses numeric releases from Maven metadata, including multi-part versions. It skips snapshots and qualified releases. As in the old service, an artifact with no known newer release counts as current. A registry timeout or server error fails the check.
+
+The report checks excluded entries for newer versions and lists them separately. In `status.json`, `file` identifies the manifest. Excluded entries have `excluded: true` and both status flags are false. Each stats object counts them in `total` and `excluded` only. The status badge can skip these lookups, so a later full report may need to fetch more versions.
 
 ## Cost and freshness
 
 - Registry metadata comes from Clojars and [Google Cloud's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror). The direct Maven Central endpoint returned HTTP 403 from the deployed Worker. Newly published releases may take time to reach the mirror.
-- [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) serves the homepage, CSS, icons and images without invoking the script. Example badges load lazily.
+- [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) serves the homepage, CSS, JavaScript, fonts and images without invoking the Worker.
 - Dynamic requests invoke the Worker even on a cache hit. The [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) stores rendered responses and reports in the serving data center. Query strings do not bypass the cache. HTML, JSON and status images share a 30-minute freshness window. Browsers can reuse them for five minutes.
 - A complete report stays available for up to a day for fallback on errors. A stale response gets a short edge lifetime. Missing projects are cached for ten minutes. Download badges last six hours, or one hour for a missing artifact.
 - The Worker requests edge caching for GitHub files for ten minutes and registry responses for six hours. A bounded in-memory cache shares up to 2,048 release results across requests in a warm isolate. No Redis, KV, database, cron or background polling is required.

@@ -87,10 +87,11 @@ const boot = await (await request("/adzerk-oss/boot-reload/status.json")).json<R
 assert(boot.dependencies.stats.total > 0);
 const edn = await (await request("/clojure/tools.build/status.json")).json<Report>();
 assert(edn.dependencies.stats.total > 0 && edn.profiles.stats.total > 0);
-const examples = [...home.matchAll(/src="(\/[^"]+\/status\.svg)"/g)];
+const examples = [...home.matchAll(/<a href="(\/[\w.-]+\/[\w.-]+)">/g)];
 assert(examples.length > 0);
 for (const [, path] of examples) {
-  assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
+  assert.match(await (await request(path + "/status.svg")).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
+assert.match((await request("/report.js")).headers.get("content-type") ?? "", /javascript/);
 await request(repo + "/not-a-route", 404);
 console.log("Smoke tests passed");

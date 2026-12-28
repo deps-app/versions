@@ -138,7 +138,9 @@ test("downloads use both Clojars names, format counts and cache missing artifact
     const { get, requests } = worker(url =>
       url.endsWith("/artifacts/pkg") && count !== null ? Response.json({ downloads: count }) : missing());
     for (let i = 0; i < 2; i++) {
-      const svg = await (await get("/org/pkg/downloads.svg")).text();
+      const badge = await get("/org/pkg/downloads.svg");
+      assert.equal(badge.headers.get("X-Clojars-Downloads"), count === null ? null : output);
+      const svg = await badge.text();
       assert.ok(svg.includes(">" + output + "</text>"), `${count} downloads should display ${output}`);
       assert.ok(!svg.includes("PLACEHOLDER"));
     }
