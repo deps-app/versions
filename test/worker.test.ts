@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EdgeCache } from "../src/cache.ts";
-import { handle } from "../src/index.ts";
+import workerHandler, { handle } from "../src/index.ts";
+import { Measurements } from "../src/metrics.ts";
+import type { Releases } from "../src/lookup.ts";
 import type { Report } from "../src/report.ts";
 import { home } from "../src/views.ts";
 
@@ -10,7 +12,7 @@ const origin = "https://versions.deps.co";
 const missing = () => new Response(null, { status: 404 });
 const xml = (v: string) => new Response(`<metadata><version>${v}</version></metadata>`);
 
-function worker(upstream: (url: string) => Response) {
+function worker(upstream: (url: string) => Response | Promise<Response>, releases?: Releases) {
   const requests: string[] = [];
   const entries = new Map<string, { body: Response; expires: number }>();
   const writes: Promise<unknown>[] = [];
@@ -27,22 +29,22 @@ function worker(upstream: (url: string) => Response) {
       entries.set(String(key), { body, expires: Date.now() + age * 1000 });
     },
   }, { waitUntil(promise) { writes.push(promise); } });
-  const env = { VERSION: { id: "test" }, ASSETS: { async fetch(input: RequestInfo | URL) {
+  const env = { RELEASES: releases, VERSION: { id: "test" }, ASSETS: { async fetch(input: RequestInfo | URL) {
     const url = new URL(String(input));
     return new Response(readFileSync("public" + url.pathname));
   } } };
-  async function get(path: string, init?: RequestInit) {
+  async function get(path: string, init?: RequestInit, metrics?: Measurements) {
     const request = new Request(origin + path, init);
     const result = await handle(request, env, cache, async (url, options) => {
       requests.push(url);
       assert.equal(options.redirect, "manual");
       assert.equal(options.cf?.cacheEverything, true);
       return upstream(url);
-    });
+    }, metrics);
     await Promise.all(writes);
     return result;
   }
-  return { get, requests, entries, calls: () => cacheCalls + requests.length };
+  return { get, requests, entries, env, calls: () => cacheCalls + requests.length };
 }
 
 test("static home and search form preserve repository paths and reject offsite redirects", async () => {
@@ -280,4 +282,356 @@ test("old full and partial report caches cannot bypass exclusion parsing", async
   assert.equal(data.stats.excluded, 1);
   assert.equal(data.dependencies.dependencies[0].name, "exclusion-migration");
   assert.equal(requests.length, 3);
+});
+
+test("partial badge status covers SVG and PNG outages without becoming a full report", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let down = false;
+  const { get, requests } = worker(url => down ? new Response(null, { status: 503 }) : url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[stale-partial "1"]] :plugins [[stale-plugin "1"]])') : xml("2"));
+  assert.match(await (await get("/stale/partial/status.svg")).text(), /out of date/);
+  const checked = Date.now();
+  t.mock.timers.tick(1801_000);
+  down = true;
+  const first = await get("/stale/partial/status.png");
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal(first.headers.get("Cache-Control"), "public, max-age=60");
+  assert.equal(first.headers.get("X-Versions-Stale-Until"), null);
+  const calls = requests.length;
+  t.mock.timers.tick(20_000);
+  const hit = await get("/stale/partial/status.png");
+  assert.equal(hit.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal(hit.headers.get("Cache-Control"), "public, max-age=40");
+  assert.equal(requests.length, calls);
+  assert.equal((await get("/stale/partial/status.json")).status, 502);
+  t.mock.timers.tick(41_000);
+  assert.equal((await get("/stale/partial/status.png")).headers.get("X-Versions-Cache"), "STALE");
+  assert.ok(requests.length > calls);
+  t.mock.timers.tick(checked + 24 * 3600_000 - Date.now());
+  assert.equal((await get("/stale/partial/status.svg")).status, 502);
+});
+
+test("an early red badge survives registry errors only until the original 24-hour deadline", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let down = false;
+  const deps = Array.from({ length: 5 }, (_, i) => `[red-deadline${i} "1"]`).join(" ");
+  const { get } = worker(url => {
+    if (url.endsWith("project.clj")) return new Response(`(defproject app "1" :dependencies [${deps}])`);
+    return down ? new Response(null, { status: 503 }) : xml("2");
+  });
+  const path = "/stale/deadline/status.svg";
+  const fresh = await (await get(path)).text();
+  assert.match(fresh, /out of date/);
+  down = true;
+  t.mock.timers.tick(24 * 3600_000 - 5_000);
+  const metrics = new Measurements();
+  const stale = await get(path, undefined, metrics);
+  assert.equal(await stale.text(), fresh);
+  assert.equal(stale.headers.get("Cache-Control"), "public, max-age=5");
+  assert.equal(metrics.stale, 1);
+  assert.equal(metrics.upstreamFailures["repo.clojars.org"].server, 3);
+  t.mock.timers.tick(5_000);
+  assert.equal((await get(path)).status, 502);
+});
+
+test("the newest badge success wins over an older complete report on fallback", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let phase = 0;
+  const { get } = worker(url => phase === 2 ? new Response(null, { status: 503 }) : url.endsWith("project.clj")
+    ? new Response(`(defproject app "1" :dependencies [[newest-stale "${phase === 0 ? "2" : "1"}"]] :plugins [[newest-plugin "1"]])`) : xml("2"));
+  assert.equal((await (await get("/stale/newest/status.json")).json<Report>()).dependencies.stats["out-of-date"], 0);
+  phase = 1;
+  t.mock.timers.tick(1801_000);
+  assert.match(await (await get("/stale/newest/status.svg")).text(), /out of date/);
+  phase = 2;
+  t.mock.timers.tick(1801_000);
+  assert.deepEqual(Buffer.from(await (await get("/stale/newest/status.png")).arrayBuffer()), readFileSync("public/images/out-of-date.png"));
+  const svg = await get("/stale/newest/status.svg");
+  assert.match(await svg.text(), /out of date/);
+  assert.equal(svg.headers.get("X-Versions-Cache"), "STALE");
+});
+
+test("authoritative missing results suppress older badge fallbacks beyond negative freshness", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let phase = 0;
+  const { get } = worker(url => phase === 2 ? new Response(null, { status: 503 }) : phase === 1 ? missing() : url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[missing-tombstone "1"]] :plugins [[missing-plugin "1"]])') : xml("2"));
+  assert.equal((await get("/stale/deleted/status.svg")).status, 200);
+  phase = 1;
+  t.mock.timers.tick(1801_000);
+  assert.equal((await get("/stale/deleted/status.png")).status, 404);
+  phase = 2;
+  assert.equal((await get("/stale/deleted/status.svg")).status, 404);
+  t.mock.timers.tick(601_000);
+  assert.equal((await get("/stale/deleted/status.svg")).status, 502);
+});
+
+test("downloads retain successful counts through outages but honor missing artifacts and hard expiry", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let phase = 0;
+  const { get } = worker(() => phase === 1 ? new Response("invalid") : phase === 2 ? missing() : Response.json({ downloads: 12345 }));
+  assert.equal((await get("/stale/downloads/downloads.svg")).headers.get("X-Clojars-Downloads"), "12K");
+  phase = 1;
+  t.mock.timers.tick(6 * 3600_000 + 1000);
+  const stale = await get("/stale/downloads/downloads.svg");
+  assert.equal(stale.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal(stale.headers.get("X-Clojars-Downloads"), "12K");
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal((await get("/stale/downloads/downloads.svg")).status, 502);
+  phase = 0;
+  await get("/stale/downloads/downloads.svg");
+  phase = 2;
+  t.mock.timers.tick(6 * 3600_000 + 1000);
+  const gone = await get("/stale/downloads/downloads.svg");
+  assert.equal(gone.headers.get("X-Clojars-Downloads"), null);
+  assert.match(await gone.text(), />no<\/text>/);
+  phase = 1;
+  t.mock.timers.tick(3601_000);
+  assert.equal((await get("/stale/downloads/downloads.svg")).status, 502);
+});
+
+function kv(values = new Map<string, unknown>(), fail = false) {
+  const gets: string[][] = [], puts: { key: string; value: string; ttl: number }[] = [];
+  const namespace = {
+    async get(keys: string[]) {
+      gets.push(keys);
+      if (fail) throw new Error("KV unavailable");
+      return new Map(keys.map(key => [key, values.get(key) ?? null]));
+    },
+    async put(key, value, options) {
+      puts.push({ key, value, ttl: options.expirationTtl });
+      if (fail) throw new Error("KV unavailable");
+    },
+  } satisfies Releases;
+  return { namespace, gets, puts };
+}
+
+test("release KV bulk reads deduplicate cold paths and reuse valid positive and null values behind the isolate", async () => {
+  const store = kv(new Map([
+    ["release/v1/kv-positive/kv-positive", { version: "2", until: Date.now() + 3600_000 }],
+    ["release/v1/kv-null/kv-null", { version: null, until: Date.now() + 1800_000 }],
+  ]));
+  const { get, requests } = worker(() => new Response('(defproject app "1" :dependencies [[kv-positive "1"] [kv-positive "1"] [kv-null "1"]])'), store.namespace);
+  const metrics = new Measurements();
+  const report = await (await get("/kv/first/status.json", undefined, metrics)).json<Report>();
+  assert.equal(report.stats["out-of-date"], 2);
+  assert.deepEqual(store.gets, [["release/v1/kv-positive/kv-positive", "release/v1/kv-null/kv-null"]]);
+  assert.equal(metrics.kvHits, 2);
+  assert.equal(metrics.registryFetches, 0);
+  assert.equal(requests.length, 1);
+  await get("/kv/second/status.json");
+  assert.equal(store.gets.length, 1);
+});
+
+test("expired or invalid KV values trigger a registry check and a new expiry", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const store = kv(new Map<string, unknown>([
+    ["release/v1/kv-expired/kv-expired", { version: "99", until: Date.now() - 1 }],
+    ["release/v1/kv-invalid/kv-invalid", { version: 99, until: Date.now() + 10000 }],
+    ["release/v1/kv-future/kv-future", { version: null, until: Date.now() + 6 * 3600_000 }],
+  ]));
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[kv-expired "1"] [kv-invalid "1"] [kv-future "1"]])')
+    : url.includes("kv-future") ? missing() : xml("2"), store.namespace);
+  const metrics = new Measurements();
+  assert.equal((await get("/kv/expiry/status.json", undefined, metrics)).status, 200);
+  assert.equal(metrics.kvMisses, 3);
+  assert.equal(metrics.registryFetches, 6);
+  assert.deepEqual(store.puts.map(p => p.ttl).sort((a, b) => a - b), [3600, 21600, 21600]);
+  for (const put of store.puts) {
+    const value = JSON.parse(put.value);
+    assert.equal(value.until, Date.now() + put.ttl * 1000);
+  }
+});
+
+test("KV failure falls through to source and asynchronous writes report only a bounded warning", async t => {
+  const warnings: unknown[] = [];
+  t.mock.method(console, "warn", (value: unknown) => warnings.push(value));
+  const store = kv(new Map(), true);
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[kv-failed "1"]])') : xml("2"), store.namespace);
+  const metrics = new Measurements();
+  assert.equal((await get("/kv/failure/status.json", undefined, metrics)).status, 200);
+  assert.equal(metrics.kvErrors, 1);
+  assert.equal(metrics.registryFetches, 2);
+  assert.deepEqual(warnings, [{ event: "versions_cache_write_failed", cache: "releases" }]);
+});
+
+test("KV bulk work stays at 100 coordinates and source work at three coordinates per batch", async () => {
+  const store = kv();
+  let active = 0, maxActive = 0;
+  const deps = Array.from({ length: 103 }, (_, i) => `[kv-budget${i} "1"]`).join(" ");
+  const { get, calls } = worker(async url => {
+    if (url.endsWith("project.clj")) return new Response(`(defproject app "1" :dependencies [${deps}])`);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return xml("2");
+  }, store.namespace);
+  assert.equal((await get("/kv/budget/status.json")).status, 503);
+  assert.equal(store.gets[0].length, 100);
+  assert.equal(store.puts.length, 100);
+  assert.ok(calls() + store.puts.length + store.gets.length <= 320);
+  assert.equal(maxActive, 6);
+  assert.equal((await get("/kv/budget/status.json")).status, 200);
+  assert.equal(store.gets[1].length, 3);
+});
+
+test("oversized release KV keys are skipped without losing source checks", async () => {
+  const store = kv();
+  const name = "oversize" + "x".repeat(260);
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response(`(defproject app "1" :dependencies [[${name} "1"]])`) : xml("2"), store.namespace);
+  assert.equal((await get("/kv/oversize/status.json")).status, 200);
+  assert.equal(store.gets.length, 0);
+  assert.equal(store.puts.length, 0);
+});
+
+test("request measurements count failures from both registries without leaking paths", async () => {
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[measured-failure "1"]])')
+    : url.includes("repo.clojars.org") ? new Response(null, { status: 429 }) : Promise.reject(new DOMException("secret URL", "TimeoutError")));
+  const metrics = new Measurements();
+  assert.equal((await get("/private/project/status.svg", undefined, metrics)).status, 502);
+  assert.equal(metrics.registryFetches, 2);
+  assert.deepEqual(metrics.upstreamFailures, {
+    "repo.clojars.org": { rate_limit: 1 }, "maven-central.storage-download.googleapis.com": { timeout: 1 },
+  });
+  assert.equal(metrics.route, "status.svg");
+  assert.equal(metrics.status, 502);
+  assert.ok(!JSON.stringify(metrics).includes("private"));
+  assert.ok(!JSON.stringify(metrics).includes("secret"));
+});
+
+test("invalid registry payloads are measured and errors never enter release KV", async () => {
+  const store = kv();
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[kv-bad-payload "1"]])') : new Response("invalid XML"), store.namespace);
+  const metrics = new Measurements();
+  assert.equal((await get("/kv/invalid/status.svg", undefined, metrics)).status, 502);
+  assert.deepEqual(metrics.upstreamFailures, {
+    "repo.clojars.org": { invalid: 1 }, "maven-central.storage-download.googleapis.com": { invalid: 1 },
+  });
+  assert.equal(store.puts.length, 0);
+});
+
+test("only the Worker boundary emits one structured summary", async t => {
+  const logs: unknown[] = [];
+  t.mock.method(console, "log", (value: unknown) => logs.push(value));
+  const { get, env } = worker(missing);
+  await get("/logs/missing/status.svg");
+  assert.equal(logs.length, 0);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { default: {} } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "caches", original);
+    else Reflect.deleteProperty(globalThis, "caches");
+  });
+  const request = new Request(origin + "/") as Parameters<typeof workerHandler.fetch>[0];
+  await workerHandler.fetch(request, { ...env, ASSETS: { async fetch() { return new Response("home"); } } }, {
+    waitUntil() {},
+  } as unknown as ExecutionContext);
+  assert.equal(logs.length, 1);
+  assert.equal(Object.getPrototypeOf(logs[0]), Object.prototype);
+  assert.equal((logs[0] as Measurements).route, "home");
+  assert.equal((logs[0] as Measurements).status, 200);
+});
+
+test("pending work serves only existing complete fallback and records partial resume", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let large = false;
+  const deps = Array.from({ length: 101 }, (_, i) => `[pending-stale${i} "1"]`).join(" ");
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response(`(defproject app "1" :dependencies [${large ? deps : ""}])`) : xml("1"));
+  assert.equal((await get("/stale/pending/status.json")).status, 200);
+  large = true;
+  t.mock.timers.tick(1801_000);
+  const firstMetrics = new Measurements();
+  const stale = await get("/stale/pending/status.json", undefined, firstMetrics);
+  assert.equal(stale.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal((await stale.json<Report>()).stats.total, 0);
+  assert.equal(firstMetrics.pending, 1);
+  assert.equal(firstMetrics.partialSaved, 1);
+  assert.equal(firstMetrics.stale, 1);
+  const hitMetrics = new Measurements();
+  const hit = await get("/stale/pending/status.json", undefined, hitMetrics);
+  assert.equal(hit.headers.get("X-Versions-Cache"), "STALE");
+  assert.equal(hitMetrics.rendered, "stale");
+  assert.equal(hitMetrics.stale, 1);
+  t.mock.timers.tick(61_000);
+  const resumeMetrics = new Measurements();
+  const resumed = await get("/stale/pending/status.json", undefined, resumeMetrics);
+  assert.equal((await resumed.json<Report>()).stats.total, 101);
+  assert.equal(resumeMetrics.partialResumed, 1);
+  assert.equal(resumeMetrics.pending, 0);
+});
+
+test("cold pending badges never become green and retry after partial progress", async () => {
+  const deps = Array.from({ length: 101 }, (_, i) => `[pending-cold${i} "1"]`).join(" ");
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response(`(defproject app "1" :dependencies [${deps}])`) : xml("1"));
+  const metrics = new Measurements();
+  const pending = await get("/cold/pending/status.svg", undefined, metrics);
+  assert.equal(pending.status, 503);
+  assert.equal(pending.headers.get("X-Versions-Cache"), null);
+  assert.equal(pending.headers.get("Cache-Control"), "no-store");
+  assert.equal(pending.headers.get("Retry-After"), "2");
+  assert.equal(metrics.pending, 1);
+  assert.equal(metrics.stale, 0);
+  assert.match(await (await get("/cold/pending/status.svg")).text(), /up to date/);
+});
+
+test("KV positive and null values expire in the isolate and are never extended on reads", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const store = kv(new Map([
+    ["release/v1/kv-hard-positive/kv-hard-positive", { version: "2", until: Date.now() + 6 * 3600_000 }],
+    ["release/v1/kv-hard-null/kv-hard-null", { version: null, until: Date.now() + 3600_000 }],
+  ]));
+  const { get, requests } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[kv-hard-positive "1"] [kv-hard-null "1"]])') : xml("3"), store.namespace);
+  await get("/kv/hard-first/status.json");
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(3600_000);
+  const second = new Measurements();
+  await get("/kv/hard-second/status.json", undefined, second);
+  assert.equal(second.registryFetches, 2);
+  assert.equal(second.kvMisses, 1);
+  t.mock.timers.tick(5 * 3600_000);
+  const third = new Measurements();
+  await get("/kv/hard-third/status.json", undefined, third);
+  assert.equal(third.registryFetches, 2);
+  assert.equal(third.kvMisses, 1);
+});
+
+test("an upstream failure is not cached by isolate or KV and a later attempt can succeed", async () => {
+  let down = true;
+  const store = kv();
+  const { get } = worker(url => url.endsWith("project.clj")
+    ? new Response('(defproject app "1" :dependencies [[kv-error-retry "1"]])')
+    : down ? new Response(null, { status: 503 }) : xml("2"), store.namespace);
+  const failed = new Measurements();
+  assert.equal((await get("/kv/retry/status.svg", undefined, failed)).status, 502);
+  assert.deepEqual(failed.upstreamFailures, {
+    "repo.clojars.org": { server: 1 }, "maven-central.storage-download.googleapis.com": { server: 1 },
+  });
+  assert.equal(store.puts.length, 0);
+  down = false;
+  const success = new Measurements();
+  assert.match(await (await get("/kv/retry/status.svg", undefined, success)).text(), /out of date/);
+  assert.equal(success.registryFetches, 2);
+  assert.equal(store.puts.length, 1);
+});
+
+test("KV red status preserves early exit and full reports resume without partial totals", async () => {
+  const deps = Array.from({ length: 8 }, (_, i) => `[kv-early${i} "1"]`).join(" ");
+  const store = kv(new Map([["release/v1/kv-early0/kv-early0", { version: "2", until: Date.now() + 3600_000 }]]));
+  const { get, requests } = worker(url => url.endsWith("project.clj")
+    ? new Response(`(defproject app "1" :dependencies [${deps}])`) : xml("2"), store.namespace);
+  assert.match(await (await get("/kv/early/status.svg")).text(), /out of date/);
+  assert.equal(requests.length, 1);
+  const data = await (await get("/kv/early/status.json")).json<Report>();
+  assert.equal(data.stats["out-of-date"], 8);
+  assert.equal(requests.length, 15);
 });

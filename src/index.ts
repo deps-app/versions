@@ -1,8 +1,9 @@
-import { EdgeCache, hour } from "./cache.ts";
-import { downloads, lookup, Pending, type Fetch } from "./lookup.ts";
+import { EdgeCache } from "./cache.ts";
+import { downloads, lookup, Pending, type Fetch, type Releases } from "./lookup.ts";
+import { Measurements } from "./metrics.ts";
 import { projectPage } from "./views.ts";
 
-type Env = { VERSION: { id: string }; ASSETS: Pick<Fetcher, "fetch"> };
+type Env = { VERSION: { id: string }; ASSETS: Pick<Fetcher, "fetch">; RELEASES?: Releases };
 const route = /^\/([\w-][\w.-]{0,99})\/(?!\.{1,2}(?:\/|$))([\w.-]{1,100})(?:\/(status\.svg|status\.png|status\.json|downloads\.svg))?\/?$/;
 const headers = {
   "Referrer-Policy": "strict-origin",
@@ -36,8 +37,12 @@ async function badge(env: Env, origin: string, file: string, count?: string | nu
   } });
 }
 
-async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch) {
+async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch, metrics: Measurements) {
   const url = new URL(request.url);
+  const match = route.exec(url.pathname);
+  if (match) metrics.route = (match[3] ?? "index") as Measurements["route"];
+  else if (url.pathname === "/") metrics.route = "home";
+  else if (url.pathname === "/find") metrics.route = "find";
   if (url.hostname === "versions.deps.co" && url.protocol === "http:") {
     url.protocol = "https:";
     return Response.redirect(url.href, 301);
@@ -45,7 +50,6 @@ async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fet
   if (request.method === "POST" && url.pathname === "/find") return find(request);
   if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
   if (url.pathname === "/") return env.ASSETS.fetch(request);
-  const match = route.exec(url.pathname);
   if (!match) return /^\/[^/]+$/.test(url.pathname) ? redirect("/") : new Response(null, { status: 404 });
 
   const [, owner, repo, file = "index"] = match;
@@ -54,42 +58,50 @@ async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fet
   const path = "view/" + env.VERSION.id + "/" + (file === "downloads.svg" ? slug : slug.toLowerCase()) + "/" + file;
   let response = await cache.get(path);
   const hit = !!response;
+  metrics.rendered = hit ? "hit" : "miss";
   if (!response) {
-    let ttl: number;
-    if (file === "downloads.svg") {
-      const count = await downloads(fetcher, owner, repo);
-      response = await badge(env, url.origin, count ? file : "no-downloads.svg", count);
-      ttl = count ? 6 * hour : hour;
-    } else {
-      const isBadge = file === "status.svg" || file === "status.png";
-      const data = await lookup(cache, fetcher, owner, repo, isBadge);
-      if (!data) {
-        if (file === "index") return redirect("/");
-        return new Response("Project not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
-      }
-      ttl = data.ttl;
-      if ("outdated" in data || isBadge) {
-        const outdated = "outdated" in data ? data.outdated : data.project.dependencies.stats["is-out-of-date"];
-        response = await badge(env, url.origin, (outdated ? "out-of-date" : "up-to-date") + file.slice(-4));
-      } else if (file === "status.json") {
-        response = Response.json(data.project);
-      } else {
-        response = new Response(projectPage(data.project), { headers: { "Content-Type": "text/html; charset=utf-8" } });
-      }
+    const isBadge = file === "status.svg" || file === "status.png";
+    const data = file === "downloads.svg"
+      ? await downloads(cache, fetcher, owner, repo, metrics)
+      : await lookup(cache, fetcher, owner, repo, isBadge, { releases: env.RELEASES, metrics });
+    if (!data) {
+      if (file === "index") return redirect("/");
+      return new Response("Project not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
     }
-    cache.put(path, response.clone(), ttl);
+    if ("count" in data) {
+      response = await badge(env, url.origin, data.count ? file : "no-downloads.svg", data.count);
+    } else if ("outdated" in data || isBadge) {
+      const outdated = "outdated" in data ? data.outdated : data.project.dependencies.stats["is-out-of-date"];
+      response = await badge(env, url.origin, (outdated ? "out-of-date" : "up-to-date") + file.slice(-4));
+    } else if (file === "status.json") {
+      response = Response.json(data.project);
+    } else {
+      response = new Response(projectPage(data.project), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+    if (data.staleUntil) response.headers.set("X-Versions-Stale-Until", String(data.staleUntil));
+    cache.put(path, response.clone(), data.ttl);
   }
   const result = new Response(response.body, response);
-  result.headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=30");
-  result.headers.set("X-Versions-Cache", hit ? "HIT" : "MISS");
+  const staleUntil = Number(result.headers.get("X-Versions-Stale-Until"));
+  if (staleUntil) {
+    metrics.rendered = "stale";
+    metrics.stale = 1;
+    const ttl = Math.max(0, Math.floor((staleUntil - Date.now()) / 1000));
+    result.headers.set("Cache-Control", "public, max-age=" + ttl);
+    result.headers.delete("X-Versions-Stale-Until");
+    result.headers.set("X-Versions-Cache", "STALE");
+  } else {
+    result.headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=30");
+    result.headers.set("X-Versions-Cache", hit ? "HIT" : "MISS");
+  }
   result.headers.delete("Age");
   return result;
 }
 
-export async function handle(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch) {
+export async function handle(request: Request, env: Env, cache: EdgeCache, fetcher: Fetch, metrics = new Measurements()) {
   let response: Response;
   try {
-    response = await render(request, env, cache, fetcher);
+    response = await render(request, env, cache, fetcher, metrics);
   } catch (error) {
     if (error instanceof Pending) {
       response = new Response("Checking dependencies. Please retry shortly.", {
@@ -103,7 +115,6 @@ export async function handle(request: Request, env: Env, cache: EdgeCache, fetch
         response.headers.set("Refresh", `2; url=${url.pathname}?retry=${attempt + 1}`);
       }
     } else {
-      console.warn(String(error));
       response = new Response("Unable to check dependencies.", {
         status: 502, headers: { "Cache-Control": "no-store", "Retry-After": "60" },
       });
@@ -119,12 +130,16 @@ export async function handle(request: Request, env: Env, cache: EdgeCache, fetch
   if (url.hostname === "versions.deps.co") {
     result.headers.set("Strict-Transport-Security", "max-age=31536000");
   }
+  metrics.status = result.status;
   return result;
 }
 
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const cache = new EdgeCache(new URL(request.url).origin, caches.default, ctx);
-    return handle(request, env, cache, fetch);
+    const metrics = new Measurements();
+    const response = await handle(request, env, cache, fetch, metrics);
+    console.log({ ...metrics });
+    return response;
   },
 } satisfies ExportedHandler<Env>;

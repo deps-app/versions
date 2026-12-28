@@ -24,11 +24,14 @@ export class EdgeCache {
     }
   }
 
+  defer(promise: Promise<unknown>, cache: "edge" | "releases") {
+    this.ctx.waitUntil(promise.catch(() => console.warn({ event: "versions_cache_write_failed", cache })));
+  }
+
   put(path: string, response: Response, ttl: number) {
     const stored = new Response(response.body, response);
     stored.headers.set("Cache-Control", "public, max-age=" + ttl);
-    this.ctx.waitUntil(this.store.put(this.key(path), stored)
-      .catch(() => console.warn("Cache write failed")));
+    this.defer(this.store.put(this.key(path), stored), "edge");
   }
 
   json(path: string, value: unknown, ttl: number) {

@@ -12,7 +12,7 @@ npm run build
 npm run dev
 ```
 
-The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central.
+The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central. Wrangler keeps a local copy of the KV store under `.wrangler/state` for development. It starts empty and stays separate from production.
 
 Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`. The report loads `public/report.js` for the badge picker, version copying and the download count. Without JavaScript the report shows all badge snippets inline.
 
@@ -29,10 +29,27 @@ The report checks excluded entries for newer versions and lists them separately.
 - Registry metadata comes from Clojars and [Google Cloud's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror). The direct Maven Central endpoint returned HTTP 403 from the deployed Worker. Newly published releases may take time to reach the mirror.
 - [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) serves the homepage, CSS, JavaScript, fonts and images without invoking the Worker.
 - Dynamic requests invoke the Worker even on a cache hit. The [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) stores rendered responses and reports in the serving data center. Query strings do not bypass the cache. HTML, JSON and status images share a 30-minute freshness window. Browsers can reuse them for five minutes.
-- A complete report stays available for up to a day for fallback on errors. A stale response gets a short edge lifetime. Missing projects are cached for ten minutes. Download badges last six hours, or one hour for a missing artifact.
-- The Worker requests edge caching for GitHub files for ten minutes and registry responses for six hours. A bounded in-memory cache shares up to 2,048 release results across requests in a warm isolate. No Redis, KV, database, cron or background polling is required.
-- On [Workers Paid](https://developers.cloudflare.com/workers/platform/limits/), the Worker caps each cold request at 100 uncached coordinates, three at a time. The configured 220 subrequests cover two registries per coordinate plus GitHub, cache operations and assets. A red badge can finish after the first outdated batch. If more work is required, the Worker saves progress and returns HTTP 503 with `Retry-After` until a later request completes the check. Project pages request up to three automatic browser refreshes. Resume requests need to reach the same data center before eviction. Cache entries are best effort.
+- Missing projects are cached for ten minutes. Download badges last six hours, or one hour for a missing artifact.
+- If a refresh fails, the Worker can reuse a successful result for up to 24 hours from the original check. SVG and PNG share the last dependency status even when the badge check stopped early. Full reports and download counts have separate fallbacks. A stale response has `X-Versions-Cache: STALE` and a cache lifetime of at most one minute. A failed refresh never restarts the 24-hour window.
+- The Worker requests edge caching for GitHub files for ten minutes and registry responses for six hours. A warm isolate holds up to 2,048 release results. For the remaining coordinates the Worker checks the `RELEASES` KV namespace before it calls both registries. A release lasts six hours. A successful lookup without a numeric release lasts one hour. KV errors leave the registry lookup available.
+- On [Workers Paid](https://developers.cloudflare.com/workers/platform/limits/), each request checks up to 100 cold coordinates, three at a time. The 320 subrequests allow for 200 registry requests, 100 KV writes, one bulk KV read, GitHub, cache operations and assets. [KV bills reads per key](https://developers.cloudflare.com/kv/platform/pricing/), including bulk reads.
+- A red badge can finish after the first outdated batch. If more work is required, the Worker saves progress and returns HTTP 503 with `Retry-After` until a later request completes the check. Project pages request up to three automatic browser refreshes. Resume requests need to reach the same data center before eviction. Cache entries are best effort.
 - Upstream reads time out after six seconds each. The size limits are 128 KiB per manifest, 512 KiB per metadata file and 1 MiB per downloads response. Monitor CPU time, errors and requests in the Cloudflare dashboard.
+
+## Inspect requests
+
+In [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), select `deps-versions` and filter for `event = versions_request`. Each dynamic request writes one summary. Group by `route` and HTTP `status` to separate badges, pages and API responses. An HTTP 502 can appear even when the Worker completed without an exception.
+
+| Question | Fields |
+| --- | --- |
+| How often did a cache serve a request? | Group by `rendered` or `report`. Exclude `none` for layers the request skipped. Count `stale` separately from fresh hits. |
+| How much registry work did we do? | Sum `registryFetches`. Compare `kvHits`, `kvMisses` and `kvErrors` across requests. |
+| Which upstream failed? | Inspect `upstreamFailures` by hostname and reason. Filter for `stale = 1` to see which requests used a fallback. |
+| Did a check take multiple requests? | Sum `partialSaved`, `partialResumed` and `pending`. A badge can save progress for a later full report without returning a 503. |
+
+Filter for `event = versions_cache_write_failed` to find background write errors by cache. The summary omits repository names, dependency names and URLs. Production disables automatic invocation logs and redacts query strings.
+
+Run `npm run dev` to see these events locally. Request `/clojurewerkz/elastisch/status.svg` twice. After the first successful request finishes writing to the cache, the next request should show `rendered: hit` and `registryFetches: 0`.
 
 ## Automatic releases
 
@@ -59,6 +76,8 @@ node scripts/smoke.ts https://versions.deps.co
 The checks make live requests and assume a stable Cloudflare data center for the repeated cache hit. For manual recovery, authenticate with `npx wrangler login`, check the Deps account with `npx wrangler whoami` and set `CLOUDFLARE_ACCOUNT_ID` to that account. Use `npx wrangler deployments list --env production` to identify a known good version and `npx wrangler rollback VERSION_ID --env production` to restore it. Verify production and revert the bad commit on `master` before the next release.
 
 ## Infrastructure
+
+The production Worker and its version previews share the `deps-versions-releases` KV namespace in the Deps account. Keys look like `release/v1/org/clojure/tools.reader`. Each value holds a numeric version string or `null` and an absolute expiry time in milliseconds. Change the key prefix if the version selection rules or record format change. The Worker can rebuild the cache on demand.
 
 The Worker handles every request to `versions.deps.co/*`. Cloudflare proxies an [originless AAAA record](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) pointing to `100::`. Keep the proxy enabled and the Worker route in place during rollbacks. The zone’s **Deps Versions HTTPS** rule redirects HTTP to HTTPS for this hostname only.
 
