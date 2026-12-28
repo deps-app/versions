@@ -87,10 +87,10 @@ const boot = await (await request("/adzerk-oss/boot-reload/status.json")).json<R
 assert(boot.dependencies.stats.total > 0);
 const edn = await (await request("/clojure/tools.build/status.json")).json<Report>();
 assert(edn.dependencies.stats.total > 0 && edn.profiles.stats.total > 0);
-const examples = [...home.matchAll(/<a href="(\/[\w.-]+\/[\w.-]+)">/g)];
-assert(examples.length > 0);
-for (const [, path] of examples) {
-  assert.match(await (await request(path + "/status.svg")).text(), /<svg[^>]*[\s\S]*dependencies/);
+const badges = [...home.matchAll(/<img\b[^>]*src="(\/[^"]+\/status\.svg)"/g)];
+assert(badges.length > 0);
+for (const [, path] of badges) {
+  assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
 assert.match((await request("/report.js")).headers.get("content-type") ?? "", /javascript/);
 await request(repo + "/not-a-route", 404);

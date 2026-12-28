@@ -20,7 +20,7 @@ function page(title: string, body: string, report = false) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Identifies out of date dependencies for Clojure projects hosted on GitHub">
 <title>Deps Versions: ${escape(title)}</title>
-<link rel="stylesheet" href="/app.css?v=3">
+<link rel="stylesheet" href="/app.css?v=4">
 <link rel="icon" href="/favicon.ico">
 ${[57,114,72,144,60,120,76,152].map(s =>
   `<link rel="apple-touch-icon-precomposed" sizes="${s}x${s}" href="/images/logos/apple-touch-icon-${s}x${s}.png">`).join("\n")}
@@ -56,7 +56,9 @@ ${github}<input aria-label="GitHub owner and repository" name="repo-url" placeho
 <small>Supports Leiningen, Boot, and deps.edn.</small>
 </div>${art}</div>
 <section class="samples"><h2>Example projects</h2><div class="examples">
-${examples.map(slug => `<a href="/${slug}">${slug.split("/")[1]}${icon("arrow-right", 15)}</a>`).join("\n")}
+${examples.map(slug => `<a href="/${slug}">
+<span class="inline">${slug.split("/")[1]}${icon("arrow-right", 15)}</span>
+<img src="/${slug}/status.svg" height="20" loading="lazy" alt="Dependency status for ${slug}"></a>`).join("\n")}
 </div></section>`);
 }
 
@@ -71,7 +73,7 @@ function entry(dep: Checked, symbol: string) {
     return `<div class="entry"><span>${icon(symbol)}<span>${name}</span></span><code>${current}</code></div>`;
   }
   return `<div class="upgrade"><div><strong>${name}</strong>
-<div class="versions"><code>${current}</code>${icon("arrow-right")}<code>${latest}</code></div></div>
+<div class="versions"><code>${current}</code>${icon("arrow-right")}<code class="latest">${latest}</code></div></div>
 <button hidden class="copy" aria-live="polite" data-copy="${latest}">${icon("copy", 15)}<span>Copy new version</span></button></div>`;
 }
 

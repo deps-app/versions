@@ -42,13 +42,13 @@ code { font: .93em var(--mono); }
   stroke-linecap: round;
 }
 .wrap { width: min(1060px, 90%); margin: auto; }
-.bar, .brand, .meta, summary, .inline, .examples a, #downloads, .copy {
+.bar, .brand, .meta, summary, .inline, #downloads, .copy {
   display: flex;
   align-items: center;
   gap: 9px;
 }
 .bar, summary { justify-content: space-between; }
-.inline, .examples a, .copy { display: inline-flex; justify-content: center; vertical-align: middle; }
+.inline, .copy { display: inline-flex; justify-content: center; vertical-align: middle; }
 header { border-bottom: 1px solid var(--line); }
 header .bar { min-height: 76px; font-size: 14px; font-weight: 550; }
 .brand { font-weight: 740; font-size: 21px; letter-spacing: -.05em; white-space: nowrap; }
@@ -124,9 +124,19 @@ form button:hover { background: #075d46; color: white; }
 form .icon { margin-left: 5px; }
 .samples { margin: 45px auto 52px; }
 .samples h2 { margin-bottom: 20px; }
-.examples { display: flex; gap: 12px 25px; flex-wrap: wrap; }
-.examples a { font-weight: 550; }
-.examples a:nth-child(-n+2) { color: var(--accent); }
+.examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  gap: 26px 24px;
+}
+.examples a {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-self: start;
+  gap: 8px;
+  font-weight: 550;
+}
 
 .report-group { display: grid; grid-template-columns: 30% minmax(0, 1fr); margin: 30px 0; }
 .report-group h2 { display: flex; gap: 10px; align-items: center; margin: 11px 10px 11px 0; }
@@ -157,7 +167,7 @@ details + details, .upgrade, .entry, .groups p { border-top: 1px solid #e3ebe7; 
 .upgrade { padding-block: 17px; }
 .upgrade strong { font-weight: 620; font-size: 17px; letter-spacing: -.02em; }
 .versions { margin-top: 6px; font-size: 15px; color: #52645d; }
-.versions code:last-child { color: #076b48; background: #e2f6ec; padding: 2px 7px; border-radius: 6px; font-weight: 580; }
+.latest { color: #076b48; background: #e2f6ec; padding: 2px 7px; border-radius: 6px; font-weight: 580; }
 .groups p { padding: 16px 22px; color: var(--muted); font-size: 14px; }
 .copy {
   font-size: 13px;
@@ -174,7 +184,7 @@ details + details, .upgrade, .entry, .groups p { border-top: 1px solid #e3ebe7; 
 .excluded h2 svg, .excluded .entry svg { color: #637478; }
 .exclusion-note { color: var(--muted); font-size: 13px; margin-left: 33px; }
 .exclusion-note code { font-size: 13px; }
-.excluded .versions code:last-child { background: #eef1f3; color: #42535a; }
+.excluded .latest { background: #eef1f3; color: #42535a; }
 .excluded .copy { color: #44575c; border-color: #d2dcdf; }
 .excluded .copy:hover { background: #f4f7f8; }
 
@@ -225,7 +235,6 @@ dialog .copy:hover { background: var(--accent); }
   form { gap: 8px; padding-left: 12px; }
   form button { padding: 12px; font-size: 14px; }
   form button span, form button .icon { display: none; }
-  .examples { gap: 12px 20px; }
   footer { font-size: 12px; }
 }
 @media (max-width: 650px) {
@@ -236,6 +245,8 @@ dialog .copy:hover { background: var(--accent); }
   footer { flex-direction: column; align-items: flex-start; line-height: 1.65; }
 }
 @media (max-width: 500px) {
+  .examples { grid-template-columns: 1fr; gap: 18px; }
+  .examples a { flex-flow: row wrap; align-items: center; justify-content: space-between; justify-self: stretch; }
   .hero .layers { width: 94px; right: 0; top: -6px; }
   h1 { font-size: 34px; }
   .entry { font-size: 13px; gap: 8px; }

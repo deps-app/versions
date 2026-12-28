@@ -10,12 +10,16 @@ function page(file: FileName, source: string, newer: string[] = []) {
   return projectPage(report("Org", "pkg", manifest, versions));
 }
 
-test("the homepage searches GitHub and links to both example reports", () => {
+test("the homepage searches GitHub and shows a dependency badge for every example report", () => {
   const html = home();
   assert.match(html, /method="post" action="\/find"/);
   assert.match(html, /name="repo-url"/);
-  assert.match(html, /href="\/Engelberg\/instaparse"/);
-  assert.match(html, /href="\/seancorfield\/next-jdbc"/);
+  const examples = [...html.matchAll(/<a href="(\/[\w.-]+\/[\w.-]+)">([\s\S]*?)<\/a>/g)];
+  assert(examples.length > 0);
+  for (const [, path, contents] of examples) {
+    assert.ok(contents.includes(`src="${path}/status.svg"`), path);
+    assert.match(contents, /<img [^>]*alt="[^"]+"/);
+  }
   assert.match(html, /Brought to you by <a href="https:\/\/www.deps.co\/">Deps - Private Hosted Maven Repositories<\/a>\./);
 });
 
@@ -35,7 +39,7 @@ test("deps.edn separates exclusions while keeping version differences and copyab
     :aliases {:test {:extra-deps {b/b ^:antq/exclude {:mvn/version "1"}
                                   c/c {:mvn/version "1"}}}}}`, ["b/b", "c/c"]);
   assert.match(html, /1 update available[\s\S]*:test[\s\S]*c\/c[\s\S]*1 excluded/);
-  assert.match(html, /1 excluded[\s\S]*:test[\s\S]*b\/b[\s\S]*<code>1<\/code>[\s\S]*<code>2<\/code>/);
+  assert.match(html, /1 excluded[\s\S]*:test[\s\S]*b\/b[\s\S]*<code>1<\/code>[\s\S]*<code class="latest">2<\/code>/);
   assert.deepEqual([...html.matchAll(/data-copy="([^"]*)"/g)].map(m => m[1]), ["2", "2"]);
   assert.match(html, /1 up to date[\s\S]*:deps[\s\S]*a\/a/);
   assert.doesNotMatch(html, /:dependencies|:plugins|downloads\.png/);
