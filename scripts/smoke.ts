@@ -49,7 +49,14 @@ if (version) {
 
 const home = await (await request("/")).text();
 assert.match(home, /Leiningen, Boot, and deps.edn/);
-assert.match((await request("/app.css")).headers.get("content-type") ?? "", /text\/css/);
+const css = await request("/app.css");
+assert.match(css.headers.get("content-type") ?? "", /text\/css/);
+const fonts = [...(await css.text()).matchAll(/url\("(\/fonts\/[^"]+\.woff2)"\)/g)];
+assert(fonts.length > 0);
+for (const [, path] of fonts) {
+  const font = await request(path, 200, { method: "HEAD" });
+  assert.equal(font.headers.get("cache-control"), "public, max-age=2592000");
+}
 const form = await request("/find", 302, {
   method: "POST", body: new URLSearchParams({ "repo-url": repo.slice(1) }),
 });
@@ -98,6 +105,10 @@ assert(badges.length > 0);
 for (const [, path] of badges) {
   assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
-assert.match((await request("/report.js")).headers.get("content-type") ?? "", /javascript/);
+const script = html.match(/<script\b[^>]*src="(\/report\.js\?v=\d+)"/);
+assert(script);
+const js = await request(script[1]);
+assert.match(js.headers.get("content-type") ?? "", /javascript/);
+assert.equal(js.headers.get("cache-control"), "public, max-age=86400");
 await request(repo + "/not-a-route", 404);
 console.log("Smoke tests passed");

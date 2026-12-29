@@ -26,7 +26,7 @@ ${[57,114,72,144,60,120,76,152].map(s =>
   `<link rel="apple-touch-icon-precomposed" sizes="${s}x${s}" href="/images/logos/apple-touch-icon-${s}x${s}.png">`).join("\n")}
 ${[196,128,96,32,16].map(s =>
   `<link rel="icon" type="image/png" sizes="${s}x${s}" href="/images/logos/favicon-${s}x${s}.png">`).join("\n")}
-${report ? '<script defer src="/report.js"></script>' : ""}
+${report ? '<script defer src="/report.js?v=1"></script>' : ""}
 </head><body>
 <header><div class="wrap bar">
 <a class="brand" href="/">${icon("logomark", 35)}Deps Versions</a>

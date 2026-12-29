@@ -16,6 +16,8 @@ The tests use fixtures. The build does a production deployment dry run. Neither 
 
 Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`. The report loads `public/report.js` for the badge picker, version copying and the download count. Without JavaScript the report shows all badge snippets inline.
 
+Browsers cache the stylesheet and report script for one day. When changing either file, increment its `?v=` value in `src/views.ts`. Font files are cached for 30 days.
+
 ## What gets checked
 
 The Worker looks on the default branch of a public GitHub repository for the first usable `project.clj`, `build.boot` or `deps.edn`, in that order. The Clojure parser reads data without executing the build. Computed expressions, local roots and Git dependencies can be skipped. For Leiningen, simple unquoted references to earlier string definitions are supported. Clojure and ClojureScript themselves are excluded.
