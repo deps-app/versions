@@ -2,9 +2,10 @@ import { EdgeCache } from "./cache.ts";
 import { notModified } from "./conditional.ts";
 import { downloads, lookup, Pending, type Fetch, type Releases } from "./lookup.ts";
 import { Measurements } from "./metrics.ts";
-import { projectPage } from "./views.ts";
+import { projectPage, type ReportAssets } from "./views.ts";
 
-type Env = { VERSION: { id: string }; ASSETS: Pick<Fetcher, "fetch">; RELEASES?: Releases };
+type Bindings = { VERSION: { id: string }; ASSETS: Pick<Fetcher, "fetch">; RELEASES?: Releases };
+type Env = Bindings & { assets: ReportAssets };
 const route = /^\/([\w-][\w.-]{0,99})\/(?!\.{1,2}(?:\/|$))([\w.-]{1,100})(?:\/(status\.svg|status\.png|status\.json|downloads\.svg))?\/?$/;
 const headers = {
   "Referrer-Policy": "strict-origin",
@@ -105,7 +106,7 @@ async function render(request: Request, env: Env, cache: EdgeCache, fetcher: Fet
     } else if (file === "status.json") {
       response = Response.json(data.project);
     } else {
-      response = new Response(projectPage(data.project), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      response = new Response(projectPage(data.project, env.assets), { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
     const body = await response.arrayBuffer();
     const digest = await crypto.subtle.digest("SHA-256", body);
@@ -155,12 +156,14 @@ export async function handle(request: Request, env: Env, cache: EdgeCache, fetch
   return result;
 }
 
-export default {
-  async fetch(request, env, ctx) {
-    const cache = new EdgeCache(new URL(request.url).origin, caches.default, ctx);
-    const metrics = new Measurements();
-    const response = await handle(request, env, cache, fetch, metrics);
-    console.log({ ...metrics });
-    return response;
-  },
-} satisfies ExportedHandler<Env>;
+export function createWorker(assets: ReportAssets) {
+  return {
+    async fetch(request, env, ctx) {
+      const cache = new EdgeCache(new URL(request.url).origin, caches.default, ctx);
+      const metrics = new Measurements();
+      const response = await handle(request, { ...env, assets }, cache, fetch, metrics);
+      console.log({ ...metrics });
+      return response;
+    },
+  } satisfies ExportedHandler<Bindings>;
+}

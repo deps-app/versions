@@ -26,6 +26,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - run: npx wrangler deploy --dry-run
 
   deploy:
     needs: test
@@ -47,6 +48,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run build
       - name: Verify candidate, promote to production and check rollout
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

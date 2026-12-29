@@ -6,9 +6,7 @@
 
 /
   Cache-Control: public, max-age=3600
-/app.css
-  Cache-Control: public, max-age=86400
-/report.js
+/assets/*
   Cache-Control: public, max-age=86400
 /fonts/*.woff2
   Cache-Control: public, max-age=2592000

@@ -2,7 +2,7 @@
 
 ## Local development
 
-Use Node.js 24 and npm. Wrangler runs the Worker locally with the same asset binding used in production.
+Use Node.js 24 and npm. The Cloudflare Vite plugin runs the Worker locally with the same asset binding used in production.
 
 ```sh
 npm ci
@@ -12,11 +12,13 @@ npm run build
 npm run dev
 ```
 
-The tests use fixtures. The build does a production deployment dry run. Neither needs Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central. Wrangler keeps a local copy of the KV store under `.wrangler/state` for development. It starts empty and stays separate from production.
+The tests use fixtures. Neither tests nor builds need Cloudflare credentials. Local requests to real projects use GitHub, Clojars and Maven Central. Local KV state lives under `.wrangler/state` and stays separate from production.
 
-Wrangler generates the static homepage from `src/views.ts` with `scripts/home.ts`. It publishes only `public` as assets. Edit `public/app.css` directly. The templates and badges use the images in `public/images`. The report loads `public/report.js` for the badge picker, version copying and the download count. Without JavaScript the report shows all badge snippets inline.
+Use `npm run dev` for development. Use `npm run build` followed by `npm run preview` to test the production bundle locally. Run the smoke checks against the preview URL. They check the hashed filenames and production cache headers.
 
-Browsers cache the stylesheet and report script for one day and fonts for 30 days. The build derives each `?v=` value from the first 16 hex digits of that file's SHA-256 hash. The homepage and Worker share the generated URLs in `asset-urls.json`. Wrangler watches both files during development. `npm run check` and `npm test` also generate the URLs on a fresh checkout.
+Vite generates the static homepage from `home()` in `src/views.ts`. On older checkouts, it moves the previous generated `public/index.html` into `.wrangler/` so the development server serves the new page. The client entry is named `app` so its stylesheet and the Worker's import of `src/app.css` share one URL. The Worker imports `src/report.js` as a URL for the badge picker, version copying and download count. Both files get content hashes in their filenames. Browsers cache them for one day and fonts for 30 days. Images and fonts in `public/` keep their original paths.
+
+The build selects `CLOUDFLARE_ENV=production` and writes the Worker and static assets to `dist/`. The Cloudflare Vite plugin writes `.wrangler/deploy/config.json` so Wrangler uploads that build. Build in the same checkout before using Wrangler to upload a version. The npm deployment scripts do this automatically.
 
 ## What gets checked
 

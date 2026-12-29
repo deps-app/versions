@@ -1,4 +1,3 @@
-import assets from "../asset-urls.json" with { type: "json" };
 import type { Checked, Report } from "./report.ts";
 
 function escape(value: string) {
@@ -14,20 +13,22 @@ const github = icon("github", 18);
 const source = `<a class="inline" href="https://github.com/deps-app/versions">${github}Source code</a>`;
 const art = `<img class="layers" src="/images/stack.svg" alt="">`;
 
-function page(title: string, body: string, report = false) {
+export type ReportAssets = { css: string; script: string };
+
+function page(title: string, body: string, report?: ReportAssets) {
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Identifies out of date dependencies for Clojure projects hosted on GitHub">
 <title>Deps Versions: ${escape(title)}</title>
-<link rel="stylesheet" href="${assets.css}">
+<link rel="stylesheet" href="${report?.css ?? "/src/app.css"}">
 <link rel="icon" href="/favicon.ico">
 ${[57,114,72,144,60,120,76,152].map(s =>
   `<link rel="apple-touch-icon-precomposed" sizes="${s}x${s}" href="/images/logos/apple-touch-icon-${s}x${s}.png">`).join("\n")}
 ${[196,128,96,32,16].map(s =>
   `<link rel="icon" type="image/png" sizes="${s}x${s}" href="/images/logos/favicon-${s}x${s}.png">`).join("\n")}
-${report ? `<script defer src="${assets.script}"></script>` : ""}
+${report ? `<script defer src="${report.script}"></script>` : ""}
 </head><body>
 <header><div class="wrap bar">
 <a class="brand" href="/">${icon("logomark", 35)}Deps Versions</a>
@@ -137,7 +138,7 @@ ${choices.map(([file, label]) => {
 </section>`;
 }
 
-export function projectPage(project: Report) {
+export function projectPage(project: Report, assets: ReportAssets) {
   const { github: repo, file, dependencies, plugins, profiles } = project;
   const slug = escape(repo.owner + "/" + repo.name);
   const key = file === "deps.edn" ? "deps" : "dependencies";
@@ -161,5 +162,5 @@ ${project.description ? `<p>${escape(project.description)}</p>` : ""}
 ${section(scopes, project.stats, "out-of-date")}
 ${section(scopes, project.stats, "excluded")}
 ${section(scopes, project.stats, "up-to-date")}
-${badges(slug, key)}`, true);
+${badges(slug, key)}`, assets);
 }

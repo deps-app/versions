@@ -6,23 +6,24 @@
     "node": ">=22.19"
   },
   "scripts": {
-    "dev": "wrangler dev",
-    "precheck": "node scripts/home.ts",
+    "dev": "vite",
     "check": "tsc --noEmit",
-    "pretest": "node scripts/home.ts",
     "test": "node --test test/*.test.ts",
-    "build": "wrangler deploy --dry-run --env production",
-    "deploy": "wrangler versions upload --env production",
-    "deploy:production": "wrangler deploy --env production"
+    "build": "CLOUDFLARE_ENV=production vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && wrangler versions upload",
+    "deploy:production": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@lezer/common": "^1.5.7",
     "@nextjournal/lezer-clojure": "^1.0.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.4",
     "@cloudflare/workers-types": "^5.20261223.1",
     "@types/node": "^24.19.5",
     "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "wrangler": "^4.177.0"
   }
 }

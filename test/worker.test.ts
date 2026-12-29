@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EdgeCache } from "../src/cache.ts";
-import workerHandler, { handle } from "../src/index.ts";
+import { createWorker, handle } from "../src/index.ts";
 import { Measurements } from "../src/metrics.ts";
 import type { Releases } from "../src/lookup.ts";
 import type { Report } from "../src/report.ts";
 import { home } from "../src/views.ts";
 
+const assets = { css: "/test.css", script: "/test.js" };
 const origin = "https://versions.deps.co";
 const missing = () => new Response(null, { status: 404 });
 const xml = (v: string) => new Response(`<metadata><version>${v}</version></metadata>`);
@@ -29,7 +30,7 @@ function worker(upstream: (url: string) => Response | Promise<Response>, release
       entries.set(String(key), { body, expires: Date.now() + age * 1000 });
     },
   }, { waitUntil(promise) { writes.push(promise); } });
-  const env = { RELEASES: releases, VERSION: { id: "test" }, ASSETS: { async fetch(input: RequestInfo | URL) {
+  const env = { assets, RELEASES: releases, VERSION: { id: "test" }, ASSETS: { async fetch(input: RequestInfo | URL) {
     const url = new URL(String(input));
     return new Response(readFileSync("public" + url.pathname));
   } } };
@@ -617,6 +618,7 @@ test("only the Worker boundary emits one structured summary", async t => {
     if (original) Object.defineProperty(globalThis, "caches", original);
     else Reflect.deleteProperty(globalThis, "caches");
   });
+  const workerHandler = createWorker(assets);
   const request = new Request(origin + "/") as Parameters<typeof workerHandler.fetch>[0];
   await workerHandler.fetch(request, { ...env, ASSETS: { async fetch() { return new Response("home"); } } }, {
     waitUntil() {},

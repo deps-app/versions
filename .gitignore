@@ -6,5 +6,5 @@
 .dev.vars*
 /node_modules/
 /.wrangler/
-/asset-urls.json
-/public/index.html
+/index.html
+/dist/

@@ -9,7 +9,7 @@
     "strict": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
-    "types": ["@cloudflare/workers-types", "node"]
+    "types": ["@cloudflare/workers-types", "node", "vite/client"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
+  "include": ["vite.config.ts", "src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
 }

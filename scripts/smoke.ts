@@ -49,14 +49,14 @@ if (version) {
 
 const home = await (await request("/")).text();
 assert.match(home, /Leiningen, Boot, and deps.edn/);
-const stylesheet = home.match(/<link\b[^>]*href="(\/app\.css\?v=[0-9a-f]{16})"/);
+const stylesheet = home.match(/<link\b[^>]*href="(\/assets\/app-[A-Za-z0-9_-]+\.css)"/);
 assert(stylesheet);
 const css = await request(stylesheet[1]);
 assert.match(css.headers.get("content-type") ?? "", /text\/css/);
 assert.equal(css.headers.get("cache-control"), "public, max-age=86400");
-const fonts = [...(await css.text()).matchAll(/url\("(\/fonts\/[^"]+\.woff2)"\)/g)];
+const fonts = [...(await css.text()).matchAll(/url\((["']?)(\/fonts\/[^"'()\s]+\.woff2)\1\)/g)];
 assert(fonts.length > 0);
-for (const [, path] of fonts) {
+for (const [, , path] of fonts) {
   const font = await request(path, 200, { method: "HEAD" });
   assert.equal(font.headers.get("cache-control"), "public, max-age=2592000");
 }
@@ -109,7 +109,7 @@ assert(badges.length > 0);
 for (const [, path] of badges) {
   assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
-const script = html.match(/<script\b[^>]*src="(\/report\.js\?v=[0-9a-f]{16})"/);
+const script = html.match(/<script\b[^>]*src="(\/assets\/report-[A-Za-z0-9_-]+\.js)"/);
 assert(script);
 const js = await request(script[1]);
 assert.match(js.headers.get("content-type") ?? "", /javascript/);

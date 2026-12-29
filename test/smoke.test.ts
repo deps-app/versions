@@ -10,7 +10,12 @@ test("smoke checks recover from a transient 502 but fail if the retry also fails
   const server = createServer((req, res) => {
     paths.push(req.url!);
     if (req.url === "/" && paths.length === 2) {
-      res.end('Leiningen, Boot, and deps.edn<link rel="stylesheet" href="/app.css?v=0123456789abcdef">');
+      res.end('Leiningen, Boot, and deps.edn<link rel="stylesheet" href="/assets/app-nshCwgRc.css">');
+      return;
+    }
+    if (req.url === "/assets/app-nshCwgRc.css") {
+      res.writeHead(200, { "Content-Type": "text/css", "Cache-Control": "public, max-age=86400" });
+      res.end('@font-face{src:url(/fonts/inter.woff2)}');
       return;
     }
     res.writeHead(502, { "Retry-After": "0" }).end();
@@ -22,6 +27,6 @@ test("smoke checks recover from a transient 502 but fail if the retry also fails
   assert(address && typeof address === "object");
   const base = "http://127.0.0.1:" + address.port;
   const run = promisify(execFile)(process.execPath, ["scripts/smoke.ts", base], { timeout: 10000 });
-  await assert.rejects(run, { code: 1, stderr: /AssertionError.*\/app\.css/ });
-  assert.deepEqual(paths, ["/", "/", "/app.css?v=0123456789abcdef", "/app.css?v=0123456789abcdef"]);
+  await assert.rejects(run, { code: 1, stderr: /AssertionError.*\/fonts\/inter/ });
+  assert.deepEqual(paths, ["/", "/", "/assets/app-nshCwgRc.css", "/fonts/inter.woff2", "/fonts/inter.woff2"]);
 });

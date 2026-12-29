@@ -5,14 +5,9 @@
   "version_metadata": { "binding": "VERSION" },
   "limits": { "subrequests": 320 },
   "kv_namespaces": [{ "binding": "RELEASES" }],
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-06-01",
-  "build": {
-    "command": "node scripts/home.ts",
-    "watch_dir": ["src", "scripts/home.ts", "public/app.css", "public/report.js"]
-  },
   "assets": {
-    "directory": "./public",
     "binding": "ASSETS"
   },
   "env": {
