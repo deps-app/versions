@@ -1,3 +1,4 @@
+import assets from "../asset-urls.json" with { type: "json" };
 import type { Checked, Report } from "./report.ts";
 
 function escape(value: string) {
@@ -20,13 +21,13 @@ function page(title: string, body: string, report = false) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Identifies out of date dependencies for Clojure projects hosted on GitHub">
 <title>Deps Versions: ${escape(title)}</title>
-<link rel="stylesheet" href="/app.css?v=4">
+<link rel="stylesheet" href="${assets.css}">
 <link rel="icon" href="/favicon.ico">
 ${[57,114,72,144,60,120,76,152].map(s =>
   `<link rel="apple-touch-icon-precomposed" sizes="${s}x${s}" href="/images/logos/apple-touch-icon-${s}x${s}.png">`).join("\n")}
 ${[196,128,96,32,16].map(s =>
   `<link rel="icon" type="image/png" sizes="${s}x${s}" href="/images/logos/favicon-${s}x${s}.png">`).join("\n")}
-${report ? '<script defer src="/report.js?v=1"></script>' : ""}
+${report ? `<script defer src="${assets.script}"></script>` : ""}
 </head><body>
 <header><div class="wrap bar">
 <a class="brand" href="/">${icon("logomark", 35)}Deps Versions</a>

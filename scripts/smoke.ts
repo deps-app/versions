@@ -49,8 +49,11 @@ if (version) {
 
 const home = await (await request("/")).text();
 assert.match(home, /Leiningen, Boot, and deps.edn/);
-const css = await request("/app.css");
+const stylesheet = home.match(/<link\b[^>]*href="(\/app\.css\?v=[0-9a-f]{16})"/);
+assert(stylesheet);
+const css = await request(stylesheet[1]);
 assert.match(css.headers.get("content-type") ?? "", /text\/css/);
+assert.equal(css.headers.get("cache-control"), "public, max-age=86400");
 const fonts = [...(await css.text()).matchAll(/url\("(\/fonts\/[^"]+\.woff2)"\)/g)];
 assert(fonts.length > 0);
 for (const [, path] of fonts) {
@@ -71,6 +74,7 @@ for (const name of ["cheshire", "org.elasticsearch/elasticsearch"]) {
 }
 const html = await (await request(repo)).text();
 assert(html.includes(json.name) && html.includes("org.elasticsearch/elasticsearch"));
+assert(html.includes(`href="${stylesheet[1]}"`));
 const status = json.dependencies.stats["is-out-of-date"] ? "out-of-date" : "up-to-date";
 for (const ext of ["svg", "png"]) {
   const path = repo + "/status." + ext;
@@ -105,7 +109,7 @@ assert(badges.length > 0);
 for (const [, path] of badges) {
   assert.match(await (await request(path)).text(), /<svg[^>]*[\s\S]*dependencies/);
 }
-const script = html.match(/<script\b[^>]*src="(\/report\.js\?v=\d+)"/);
+const script = html.match(/<script\b[^>]*src="(\/report\.js\?v=[0-9a-f]{16})"/);
 assert(script);
 const js = await request(script[1]);
 assert.match(js.headers.get("content-type") ?? "", /javascript/);

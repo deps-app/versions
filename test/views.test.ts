@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseManifest, type FileName } from "../src/manifest.ts";
 import { coordinate, report } from "../src/report.ts";
@@ -9,6 +11,16 @@ function page(file: FileName, source: string, newer: string[] = []) {
   const versions = new Map(newer.map(name => [coordinate(name)!, "2"]));
   return projectPage(report("Org", "pkg", manifest, versions));
 }
+
+test("the homepage and reports version each asset by its own contents", () => {
+  const css = hash("sha256", readFileSync("public/app.css")).slice(0, 16);
+  const js = hash("sha256", readFileSync("public/report.js")).slice(0, 16);
+  const html = page("deps.edn", "{:deps {}}");
+  assert.ok(home().includes(`href="/app.css?v=${css}"`));
+  assert.ok(html.includes(`href="/app.css?v=${css}"`));
+  assert.ok(html.includes(`src="/report.js?v=${js}"`));
+  assert.doesNotMatch(home(), /report\.js/);
+});
 
 test("the homepage searches GitHub and shows a dependency badge for every example report", () => {
   const html = home();
